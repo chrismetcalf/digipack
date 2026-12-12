@@ -28,5 +28,6 @@ TXTAIL 10
 KISSPORT 8001
 AGWPORT 8000
 
-# Deliberately nothing else: no beacons, no digipeating, no IGate. This box is
-# a TNC; the app on the phone decides what gets sent.
+# Deliberately nothing else: no beacons, no IGate. This box is a TNC; the app on
+# the phone decides what gets sent. Digipeating is off unless digipack-digi (or the
+# screen's button) turns it on: digipack-direwolf then appends a DIGIPEAT line.

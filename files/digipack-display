@@ -9,10 +9,16 @@ Wiring is DigiPi's (verified in digipi-2.2-1 direwatch.py): SPI0 CE0, DC = GPIO2
 backlight GPIO22 left at its power-on default (on). Panel init and the 80-row RAM
 offset + 180-degree rotation match adafruit_rgb_display.st7789 as DigiPi uses it.
 
+Buttons: hold the GPIO23 one for 1.5 s to turn digipeating on or off (digipack-digi).
+Press the GPIO24 one to switch between the status page and the packets page
+(newest first: RX = heard, DIGI = digipeated, TX = sent by an app).
+
   digipack-display            run the screen (the systemd service)
   digipack-display --png F    render one frame to F instead (no SPI/GPIO needed)
+  digipack-display --png F packets   the packets page with canned packets
   digipack-display --png F D  render canned state D (good|waiting|usb-eth|down)
 """
+import collections
 import functools
 import os
 import re
@@ -30,6 +36,9 @@ ROTATE = 180
 DC_GPIO = 25
 SPI_HZ = 24_000_000
 REFRESH = 2.0
+BTN_DIGI, BTN_PAGE = 23, 24    # both pulled up on the board, low when pressed
+HOLD = 1.5                     # long enough that a bump or an RF glitch does not count
+DIGI_FLAG = "/run/digipack/digipeat"
 
 # palette mode: draw with indices, convert to RGB565 with bytes.translate (no numpy)
 PALETTE = {
@@ -116,12 +125,14 @@ def tcp_clients(port):
 class DirewolfLog(threading.Thread):
     """Follow direwolf's journal: count RX/TX, remember the last station heard."""
     RX = re.compile(r"^\[\d+\.\d+\]\s+([A-Z0-9/-]+)>")
-    TX = re.compile(r"^\[\d+[HL]\]\s")
+    TX = re.compile(r"^\[\d+([HL])\]\s+([A-Z0-9/-]+)>")     # H = digipeated, L = from an app
     LVL = re.compile(r"^(\S+) audio level = (\d+)")
 
-    def __init__(self):
+    def __init__(self, wake=None):
         super().__init__(daemon=True)
+        self.wake = wake
         self.rx = self.tx = 0
+        self.packets = collections.deque(maxlen=5)     # (kind, call, info, time), newest first
         self.last_call, self.last_level, self.last_time = None, None, None
         self._level = {}
 
@@ -131,21 +142,31 @@ class DirewolfLog(threading.Thread):
                 p = subprocess.Popen(["journalctl", "-u", "direwolf", "-f", "-n", "0", "-o", "cat"],
                                      stdout=subprocess.PIPE, text=True, errors="replace")
                 for line in p.stdout:
-                    line = line.strip()
-                    m = self.LVL.match(line)
-                    if m:
-                        self._level[m.group(1)] = int(m.group(2))
-                        continue
-                    m = self.RX.match(line)
-                    if m:
-                        self.rx += 1
-                        self.last_call, self.last_time = m.group(1), time.monotonic()
-                        self.last_level = self._level.pop(m.group(1), None)
-                    elif self.TX.match(line):
-                        self.tx += 1
+                    self.feed(line.strip())
             except Exception:
                 pass
             time.sleep(5)
+
+
+    def feed(self, line):
+        m = self.LVL.match(line)
+        if m:
+            self._level[m.group(1)] = int(m.group(2))
+            return
+        rx, tx = self.RX.match(line), self.TX.match(line)
+        if not (rx or tx):
+            return
+        now, info = time.monotonic(), line.partition(">")[2].partition(":")[2]
+        if rx:
+            self.rx += 1
+            self.last_call, self.last_time = rx.group(1), now
+            self.last_level = self._level.pop(rx.group(1), None)
+            self.packets.appendleft(("RX", rx.group(1), info, now))
+        else:
+            self.tx += 1
+            self.packets.appendleft(("DIGI" if tx.group(1) == "H" else "TX", tx.group(2), info, now))
+        if self.wake:
+            self.wake.set()
 
 
 def ago(t):
@@ -188,7 +209,7 @@ def gather():
         "ips": ipv4s(), "dw": sh("systemctl", "is-active", "direwolf").strip(),
         "restarts": restarts("direwolf"),
         "audio": audio, "ptt": ptt, "apps": tcp_clients(8001) + tcp_clients(8000),
-        "uptime": uptime(),
+        "uptime": uptime(), "digi": os.path.exists(DIGI_FLAG),
     }
 
 
@@ -223,7 +244,7 @@ def render(st, log):
     else:
         wifi = ("AP down", "bad")
     if st["dw"] == "active":
-        radio = ("ready", "ok")
+        radio = ("ready \u00b7 digi on" if st.get("digi") else "ready", "ok")
     elif not (st["audio"] or st["ptt"]):
         radio = ("no DigiRig", "bad")
     elif not (st["audio"] and st["ptt"]):
@@ -282,13 +303,48 @@ def render(st, log):
     return img
 
 
+def clip(d, text, f, max_w):
+    if d.textlength(text, font=f) <= max_w:
+        return text
+    while text and d.textlength(text + "\u2026", font=f) > max_w:
+        text = text[:-1]
+    return text + "\u2026"
+
+
+def render_packets(st, log):
+    """The last few packets, newest first: kind, station, age, then the text."""
+    img = Image.new("P", (W, H), IDX["bg"])
+    img.putpalette(PAL_FLAT)
+    d = ImageDraw.Draw(img)
+    d.fontmode = "1"
+    d.rectangle((0, 0, W, 28), fill=IDX["bar"])
+    d.text((8, 5), f"RX {log.rx}  TX {log.tx}", font=font(16, True), fill=IDX["accent"])
+    if st["dw"] != "active":
+        right, colour = "radio down", "bad"
+    else:
+        right, colour = ("digi on", "ok") if st.get("digi") else ("digi off", "dim")
+    d.text((W - 8 - d.textlength(right, font=font(15, True)), 6), right, font=font(15, True), fill=IDX[colour])
+    packets = list(log.packets)
+    if not packets:
+        d.text((8, 40), "No packets yet", font=font(16), fill=IDX["dim"])
+    y = 33
+    for kind, call, info, t in packets:
+        d.text((8, y + 2), kind, font=font(12, True), fill=IDX[{"RX": "ok", "DIGI": "warn"}.get(kind, "accent")])
+        d.text((46, y), call, font=font(15, True), fill=IDX["fg"])
+        d.text((W - 8 - d.textlength(ago(t), font=font(13)), y + 1), ago(t), font=font(13), fill=IDX["dim"])
+        text = "".join(ch if ch.isprintable() else " " for ch in info)
+        d.text((8, y + 19), clip(d, text, font(13), W - 16), font=font(13), fill=IDX["dim"])
+        y += 41
+    return img
+
+
 DEMOS = {
     "home": dict(host="digipack", is_ap=False, ssid="HomeNet", clients=0, ips=[("wlan0", "192.168.1.50")],
                  dw="active", audio=True, ptt=True, apps=0),
     "crashing": dict(host="digipack", is_ap=True, ssid="digipack", clients=1, ips=[("wlan0", "192.168.73.1")],
                      dw="activating", audio=True, ptt=True, apps=0, rig_secs=60, restarts=14),
     "good": dict(host="digipack", is_ap=True, ssid="digipack", clients=1, ips=[("wlan0", "192.168.73.1")],
-                 dw="active", audio=True, ptt=True, apps=1, uptime=86340),
+                 dw="active", audio=True, ptt=True, apps=1, uptime=86340, digi=True),
     "waiting": dict(host="digipack", is_ap=True, ssid="digipack", clients=0, ips=[("wlan0", "192.168.73.1")],
                     dw="activating", audio=False, ptt=False, apps=0),
     "usb-eth": dict(host="digipack", is_ap=True, ssid="digipack", clients=2,
@@ -299,7 +355,74 @@ DEMOS = {
 }
 
 
-# ---------------------------------------------------------------- ST7789 over spidev
+# ---------------------------------------------------------------- GPIO: buttons, ST7789
+def gpio_chip():
+    import gpiod
+    for c in sorted(os.listdir("/dev")):
+        if c.startswith("gpiochip"):
+            try:
+                with gpiod.Chip("/dev/" + c) as ch:
+                    if ch.get_info().label.startswith("pinctrl-bcm"):
+                        return "/dev/" + c
+            except OSError:
+                pass
+    return "/dev/gpiochip0"
+
+
+class Buttons(threading.Thread):
+    """Sleep until a button moves. BTN_PAGE switches pages; a full HOLD on BTN_DIGI toggles digipeating."""
+
+    def __init__(self, wake):
+        super().__init__(daemon=True)
+        self.wake = wake
+        self.page = 0                     # 0 status, 1 packets
+
+    def run(self):
+        try:
+            import datetime
+            import gpiod
+            from gpiod.line import Direction, Edge, Value
+            req = gpiod.request_lines(gpio_chip(), consumer="digipack-buttons", config={
+                (BTN_DIGI, BTN_PAGE): gpiod.LineSettings(
+                    direction=Direction.INPUT, edge_detection=Edge.BOTH, active_low=True,
+                    debounce_period=datetime.timedelta(milliseconds=30))})
+            while True:
+                req.wait_edge_events(None)
+                req.read_edge_events()
+                self.handle(lambda pin: req.get_value(pin) == Value.ACTIVE)
+        except Exception as e:            # no buttons is no reason to lose the screen
+            print(f"digipack-display: buttons off: {e}", file=sys.stderr, flush=True)
+
+    def handle(self, pressed):
+        for pin in (BTN_DIGI, BTN_PAGE):
+            if not pressed(pin):
+                continue
+            if pin == BTN_PAGE:
+                self.page ^= 1
+                self.wake.set()
+                print(f"digipack-display: button GPIO{pin}, page {self.page}", flush=True)
+                while pressed(pin):
+                    time.sleep(0.05)
+                continue
+            t0 = time.monotonic()
+            while pressed(pin) and time.monotonic() - t0 < HOLD:
+                time.sleep(0.05)
+            held = pressed(pin)
+            print(f"digipack-display: button GPIO{pin} {'held' if held else 'pressed'}", flush=True)
+            if held:
+                self.toggle()
+            while pressed(pin):           # one action per press
+                time.sleep(0.05)
+
+    def toggle(self):
+        try:
+            p = subprocess.run(["/usr/local/sbin/digipack-digi", "toggle"], capture_output=True, text=True, timeout=60)
+            print("digipack-display: " + (p.stdout + p.stderr).strip(), flush=True)
+        except Exception as e:
+            print(f"digipack-display: digi toggle failed: {e}", file=sys.stderr, flush=True)
+        self.wake.set()
+
+
 class ST7789:
     def __init__(self):
         import spidev
@@ -310,17 +433,7 @@ class ST7789:
         self.spi.open(0, 0)
         self.spi.max_speed_hz = SPI_HZ
         self.spi.mode = 0
-        chip = "/dev/gpiochip0"
-        for c in sorted(os.listdir("/dev")):
-            if c.startswith("gpiochip"):
-                try:
-                    with gpiod.Chip("/dev/" + c) as ch:
-                        if ch.get_info().label.startswith("pinctrl-bcm"):
-                            chip = "/dev/" + c
-                            break
-                except OSError:
-                    pass
-        self.dc = gpiod.request_lines(chip, consumer="digipack-display", config={
+        self.dc = gpiod.request_lines(gpio_chip(), consumer="digipack-display", config={
             DC_GPIO: gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.INACTIVE)})
         for cmd, data, wait in ((0x01, None, 0.15), (0x11, None, 0.5), (0x3A, b"\x55", 0.01),
                                 (0x36, b"\x08", 0), (0x2A, bytes([0, 0, 0, W]), 0),
@@ -351,10 +464,20 @@ class ST7789:
 
 
 def main():
-    log = DirewolfLog()
+    wake = threading.Event()
+    log = DirewolfLog(wake)
     if len(sys.argv) >= 3 and sys.argv[1] == "--png":
         if len(sys.argv) == 4:              # --png FILE DEMO: a canned state, for previews
             log.rx, log.tx, log.last_call, log.last_level, log.last_time = 41, 3, "W7ABC-9", 47, time.monotonic() - 95
+            if sys.argv[3] == "packets":
+                for line in ("[0L] K1NOT>APRS:>digipack TX test",
+                             "[0.3] W7ABC-9>S7PUQQ,WIDE1-1,WIDE2-1:`2(Xl K>/`\"4T}en route, monitoring 146.520",
+                             "[0H] W7ABC-9>S7PUQQ,K1NOT*,WIDE2-1:`2(Xl K>/`\"4T}en route, monitoring 146.520",
+                             "[0.2] K1NOT-10>APDW17,WIDE1-1:!4736.00N/12219.00W#digi",
+                             "[0.4] WA7WWW-15>APRS,WIDE2-1:T#123,100,200,300,400,500,00000000"):
+                    log.feed(line)
+                render_packets(DEMOS["good"], log).convert("RGB").save(sys.argv[2])
+                return
             st = DEMOS[sys.argv[3]]
         else:
             st = gather()
@@ -362,10 +485,12 @@ def main():
         return
     log.start()
     lcd = ST7789()
+    buttons = Buttons(wake)
+    buttons.start()
     last, pushed = None, 0.0
     while True:
         try:
-            img = render(gather(), log)
+            img = (render_packets if buttons.page else render)(gather(), log)
             frame = img.tobytes()
             # unchanged screen: skip the 115 KB SPI push, but repaint every 30 s anyway in
             # case RF from the transmitter garbled the panel
@@ -374,7 +499,8 @@ def main():
                 last, pushed = frame, time.monotonic()
         except Exception as e:  # keep the screen alive whatever a status probe does
             print(f"digipack-display: {e}", file=sys.stderr, flush=True)
-        time.sleep(REFRESH)
+        wake.wait(REFRESH)
+        wake.clear()
 
 
 if __name__ == "__main__":

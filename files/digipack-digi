@@ -1,0 +1,18 @@
+#!/bin/bash
+# /usr/local/sbin/digipack-digi on|off|toggle|status -- WIDE1-1 fill-in digipeating.
+# THIS LETS THE RADIO TRANSMIT ON ITS OWN. The flag lives in /run, so every boot
+# starts with digipeating off. digipack-direwolf reads it on each start; the screen's
+# GPIO23 button (held 1.5 s) calls "toggle".
+set -euo pipefail
+flag=/run/digipack/digipeat
+state() { if [ -e "$flag" ]; then echo on; else echo off; fi; }
+want=${1:-status}
+[ "$want" != toggle ] || { if [ -e "$flag" ]; then want=off; else want=on; fi; }
+case "$want" in
+  status) state; exit 0 ;;
+  on)  install -d -m755 "${flag%/*}"; touch "$flag" ;;
+  off) rm -f "$flag" ;;
+  *) echo "usage: digipack-digi on|off|toggle|status" >&2; exit 2 ;;
+esac
+systemctl restart direwolf
+echo "digipeating $(state)"

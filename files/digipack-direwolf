@@ -35,5 +35,10 @@ amixer -q -c "$card" sset Mic playback 0% mute          || true
 amixer -q -c "$card" sset 'Auto Gain Control' off       || true
 
 sed -e "s|@CARD@|$card|g" -e "s|@PTT@|$ptt|g" "$tmpl" > "$conf"
-echo "digipack: DigiRig audio card $card, PTT $ptt (RTS), TX $TX_LEVEL, RX $RX_LEVEL"
+digi=off
+if [ -e /run/digipack/digipeat ]; then    # set by digipack-digi; gone after a reboot
+  digi=on
+  printf '\n# Fill-in digipeater: only packets whose next hop is WIDE1-1.\nDIGIPEAT 0 0 ^WIDE1-1$ ^WIDE1-1$\n' >> "$conf"
+fi
+echo "digipack: DigiRig audio card $card, PTT $ptt (RTS), TX $TX_LEVEL, RX $RX_LEVEL, digipeat $digi"
 exec /usr/bin/direwolf -t 0 -c "$conf"
