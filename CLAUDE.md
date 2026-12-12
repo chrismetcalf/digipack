@@ -55,9 +55,15 @@ this radio and the DigiRig.
 2. **The USB host falling over on a glitch, and then a hang or reset.**
 3. **RF ingress, especially common-mode current on the coax braid.** This is the build
    plan's risk #4, with exactly this symptom: USB dropouts or Pi lockups **only when
-   transmitting**. Moving the feedline didn't help, but it isn't known whether a
-   common-mode choke is fitted (see
-   [The physical manpack](#the-physical-manpack-plan-vs-as-built)).
+   transmitting**. Chokes/ferrites are on all the USB lines and the feedline, but **the
+   antenna feedpoint is only about 5 inches from the Pi** at full power (25 W). The Pi is in
+   the antenna's near field, which can overwhelm ferrites. Moving the feedline didn't help
+   (see [The physical manpack](#the-physical-manpack-plan-vs-as-built)).
+
+**As built, #1 and #3 are both strong.** The radio runs at FULL power from the same battery
+as the Pi's unfused buck converter, *and* radiates 25 W about 5 in from the Pi. A **dummy
+load at full power** separates them: it keeps the full TX current and removes the radiated
+field.
 
 The hand-mic result proves **the new TX lead isn't the cause**.
 
@@ -204,16 +210,47 @@ trust this file for anything measured.
 - **Phase 4 (power integration)** includes "verify 5 V under load before connecting the Pi"
   and a noise A/B test. It was never recorded as done.
 
-**As-built: unknown. Ask the user rather than assume.**
-- Is the Pi fed by the planned separately fused buck branch? Which converter, and is its
-  input range and output current known?
-- What fusing and wire are actually installed, and is there a master switch?
-- Is there a common-mode choke or any ferrites, and where?
-- Which antenna and mount, and how close is the whip to the Pi and DigiRig?
-- Is the USB HAT in use, and what is the `0424:2412` hub?
-- What power level is the radio on?
+**As-built (from the user, 2026-12-12):**
 
-The answers decide between suspects 1 and 3 at the top of this file.
+| Area | As built |
+| --- | --- |
+| Pi power | A 12→5 V **buck converter** on the shared battery. **The buck branch is not fused**; the plan called for 2 A. Which converter, and its ratings, are still unrecorded. |
+| Fusing | A fuse on the **main power line** and one on the **radio's lead**. Ratings unrecorded. |
+| RF suppression | **Chokes/ferrites on all USB lines and on the feedline.** |
+| Antenna | A **~28 in folding, flat "tactical" whip**, the foldable tape-style type (corrected 2026-12-12; first described as a 3-foot quarter-wave). Its make, model and bands are unrecorded. The **feedpoint is about 5 inches from the Pi** (corrected 2026-12-12; first recorded as 60 in). |
+| USB | **No external hub or HAT:** the DigiRig is plugged straight into the Pi. The `0424:2412` hub in lsusb is therefore **the DigiRig's own internal hub**, which joins its CP2102N and CM108. |
+| TX power | **Full power** (25 W on VHF, roughly 3–3.3 A, maybe 4 A). |
+
+**What this changes:**
+- **RF and power are both strong suspects.**
+  - The chokes and ferrites are in, but the feedpoint is about 5 in from the Pi at 25 W.
+    That near field can couple straight into the Pi and the DigiRig, whatever is on the
+    cables.
+  - Full power is also the biggest current step on the shared battery at key-up.
+- Still unknown: how the buck's input is tapped. Is it a separate run to the battery, or does
+  it share a lead or ground return with the radio? Shared wiring puts the radio's TX current
+  dip directly on the buck's input.
+- **Safety gap:** the buck branch has no fuse of its own, so a fault in its thin wire is
+  protected only by the main fuse. The plan specifies **2 A ATC** on that branch.
+
+**Discriminating tests, best first:**
+- **Dummy load at FULL power, everything else unchanged.** This is the cleanest split: full
+  TX current, no radiated field near the Pi.
+  - **It survives:** it's RF. Fixes:
+    - move the antenna or feedpoint away from the electronics, or put it outside the pack on
+      the planned MOLLE spine
+    - shield the Pi and DigiRig (a metal box, or foil-lined)
+    - more choke turns at the feedpoint
+    - run low power when body-worn
+  - **It still reboots:** it's power. Go to the power-bank test.
+- **Pi on a USB power bank, radio at full power into the antenna.** If it survives, it's the
+  power path.
+- **No dummy load?** Key on LOW power. If it survives, the cause is TX-level dependent (RF or
+  current), which is still useful.
+- **Power-path fixes:**
+  - a separate fused run for the buck, straight to the battery terminals
+  - a big input capacitor
+  - check the buck's minimum input voltage against the sag
 
 ## Radio wiring (QYT KT-8900, plain, not D)
 
