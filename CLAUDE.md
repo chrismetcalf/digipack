@@ -11,94 +11,102 @@ this radio and the DigiRig.
 
 ---
 
-## ▶ Where we left off (2026-12-12): TX makes the Pi reboot
+## ▶ Where we left off (2026-12-12, 18:20 UTC): TX side knocks the DigiRig off USB
 
 **State:**
-- **RX works.**
-- **TX keys the radio, but key-up crashes the Pi.** The TX lead is built and wired (see
-  [Radio wiring](#radio-wiring-qyt-kt-8900-plain-not-d)).
+- **RX works.** On 144.390 it decodes K1NOT-10. Volume was knocked up to level 194, then
+  turned down to **72** (target about 50).
+- **TX works, unreliably.** 6 APRS frames went out cleanly through the TX lead and PTT
+  released, but the DigiRig still drops off USB in some conditions.
+- **The Pi no longer reboots.** No reboot was seen on 2026-12-12, only USB drops. Dire Wolf
+  recovers from a single drop in about 6 s.
+- **The TX audio level is not confirmed to decode.** The card has `TX_LEVEL=22%` (Speaker 8,
+  provisional); `files/digipack.default` still says 50%.
+- **Parked mid-test:** Dire Wolf was stopped by hand, but is enabled, so **it starts at the
+  next boot**. Keep the radio off until that is dealt with.
 
-**What happened, in order (2026-12-11, times UTC):**
+**The failure signature** (the whole DigiRig: hub, CP2102N, CM108):
+```
+usb usb1-port1: disabled by hub (EMI?), re-enabling...
+usb 1-1: USB disconnect
+```
+"EMI?" is only the kernel's guess. No undervoltage was ever flagged (`get_throttled` 0x0).
 
-1. **06:26:30, first TX test.**
-   - Claude lowered the DigiRig playback level to `Speaker` 8/37 (22%) and sent one APRS
-     status frame with `tools/kiss-tx.py`. Dire Wolf logged `[0L] K1NOT>APRS:>digipack TX test`.
-   - The radio keyed, but in that same second the **Pi's whole USB tree dropped**: the hub
-     `0424:2412`, the CP210x and the CM108.
-     ```
-     cp210x ttyUSB0: cp210x converter now disconnected
-     usb 1-1.2: USB disconnect
-     ```
-     A flood of `Indeed it is in host mode hprt0 = …` followed, then `usb1-port1: attempt
-     power cycle`.
-   - **PTT stayed asserted, so TX was stuck on** until the user cleared it.
-   - Dire Wolf exited and restart-looped on "no DigiRig sound chip".
-   - The user confirmed the TX light came on *only* when the frame was sent, so the lead
-     doesn't short PTT at rest.
-2. **The user replugged the DigiRig,** swapped the TX lead for the **stock hand mic** and keyed
-   it for 2 s. **The Pi rebooted** (a new boot at about 06:30).
-3. **The user re-routed the feedline and keyed the hand mic again.** **The Pi rebooted
-   again**, with the new boot at 06:32:33.
-   - **The status screen stayed lit through these reboots.** That's expected: the ST7789 keeps
-     its last frame while powered, and only a real power loss blanks it.
-   - So the 5 V rail probably didn't fully collapse. Either the Pi's SoC reset on a shallow
-     dip, or the USB host (dwc_otg) wedged the kernel.
-4. **The setup at the time:**
-   - **an antenna was connected** (no dummy load)
-   - **the radio and the Pi share one battery**
-   - the radio's power level was unknown
-5. **06:42, a persistent journal was enabled on the card (TEMPORARY),** so the next reboot
-   leaves evidence. Nothing has been keyed since; uptime was 9 min at 06:42 UTC.
+**What changed in the pack on 2026-12-12:** feedline re-routed, battery moved between the Pi
+and the antenna, then the feedline ferrite moved up to the antenna.
 
-**Suspects, most likely first:**
-1. **A supply dip from the shared battery at key-up.** The radio draws several amps on TX.
-2. **The USB host falling over on a glitch, and then a hang or reset.**
-3. **RF ingress, especially common-mode current on the coax braid.** This is the build
-   plan's risk #4, with exactly this symptom: USB dropouts or Pi lockups **only when
-   transmitting**. Chokes/ferrites are on all the USB lines and the feedline, but **the
-   antenna feedpoint is only about 5 inches from the Pi** at full power (25 W). The Pi is in
-   the antenna's near field, which can overwhelm ferrites. Moving the feedline didn't help
-   (see [The physical manpack](#the-physical-manpack-plan-vs-as-built)).
+**Results, in order:**
 
-**As built, #1 and #3 are both strong.** The radio runs at FULL power from the same battery
-as the Pi's unfused buck converter, *and* radiates 25 W about 5 in from the Pi. A **dummy
-load at full power** separates them: it keeps the full TX current and removes the radiated
-field.
+| Test | USB drops |
+| --- | --- |
+| Hand mic, after the re-route, ferrite mid-run | 1 in about 5 key-ups |
+| Hand mic, ferrite at the antenna (last 10: pack closed, full power) | 0 of 16 |
+| TX lead, real APRS frames | 0 of 6 |
+| Wiggling the USB plugs, radio off | 0 |
+| Dire Wolf starting, on 144.390, pack being handled | 1 drop, then 4 clean, then **11 of 11** |
 
-The hand-mic result proves **the new TX lead isn't the cause**.
+Then `tools/start-test.sh`, 5 Dire Wolf starts per run:
+
+| Pi power | Radio | TX lead | Drops |
+| --- | --- | --- | --- |
+| Buck | Off | In | 0 of 5 |
+| Buck | On, full power | In | **4 of 5** |
+| Buck | On, full power | Unplugged | 0 of 5 |
+| Buck | On, low power | In | **3 of 5** (user was pressing buttons in the 2 clean ones) |
+| **Battery pack** | On, full power | In | **0 of 5** |
+
+In the loop, every drop came 0.25-0.45 s after Dire Wolf started. Dire Wolf exits on a drop
+and systemd restarts it 5 s later, so **one bad start can loop**.
+
+**What is and isn't known:**
+- A drop on a Dire Wolf start needs the radio on **and** the TX lead connected.
+- **Power side is the main suspect**, from one 0-of-5 run. Not yet repeated, and not yet
+  shown to come back on the buck. Changing supplies may also have moved cables.
+- **The theory that each start keys the radio is UNCONFIRMED.** Linux normally raises RTS
+  (PTT) when a serial port is opened, but on the battery-pack run the user thought the TX
+  light did not blink at all. Nobody has reported watching the light on a buck run. If it
+  doesn't blink there either, the drops need no transmission, which points at current through
+  the TX lead's ground or PTT wire, not RF.
+- The TX and RX leads have **no ferrites**. The user plans to solder the cable up properly.
 
 **Next steps:**
-1. **Before any more keying:** the user sets the radio's **TOT** (30–60 s) and **low power**,
-   ideally into a **dummy load**.
-2. **The deciding test:** power the Pi from a **separate USB power bank**, then the user keys
-   the **hand mic** for 2 s. (If no power bank, just key again: the journal now persists.)
-   Then read:
-   ```
-   journalctl --list-boots
-   journalctl -b -1 -n 50 -o short-precise
-   dmesg | grep -iE 'voltage|usb'
-   ```
-   `vcgencmd get_throttled` only shows undervoltage since the current boot.
-   - **It survives on the power bank:** it's power. Fixes:
-     - give the radio and the Pi's 5 V converter separate runs straight to the battery
-       terminals
-     - a bulk capacitor (a few thousand µF) on the converter's input, or a converter that
-       tolerates the dip
-     - use low power
-   - **It still reboots:** it's RF, or the USB host on its own. Fixes:
-     - clip-on ferrites on the USB, audio and power leads
-     - test into a dummy load
-     - look at the dwc_otg/USB messages in `journalctl -b -1 -k`
-3. **Once a key-up is survivable:** put the TX lead back and send one frame with
-   `tools/kiss-tx.py`, **only after the user says go**. Start with `Speaker` low (8/37), raise
-   it until **K1NOT-10** (the home digipeater/iGate) decodes it, then watch aprs.fi for
-   `K1NOT`. Then set `TX_LEVEL` in `/etc/default/digipack` and `files/digipack.default`.
-4. **Fix the stuck-PTT failure mode.** When USB dies mid-transmission, RTS stays asserted. The
-   radio's TOT is the backstop; also consider whether the DigiRig or CP210x can fail safe.
-5. **Cleanup once debugging is done:**
-   - remove `/etc/systemd/journald.conf.d/zz-debug-persistent.conf` and `/var/log/journal` on
-     the card (the design is a RAM-only journal)
+1. **Before soldering, on the old cable:** repeat `start-test.sh` on the battery pack, then
+   go back to the buck with nothing else changed. **Watch the TX light on every run.**
+2. **If it is the power side,** separate the causes:
+   - ground loop (radio return current through the audio grounds, DigiRig, USB and Pi): an
+     isolated 12->5 V converter of about 10 W, or USB isolation
+   - battery sag, or noise through the buck: running the buck from its own 12 V battery
+     removes the shared ground and the sag but keeps the buck
+   - **USB isolator** (the user has one; model not recorded) between the Pi and the DigiRig,
+     on the buck: no drops means the DigiRig-to-Pi ground or USB power was the path. It must
+     do full speed (12 Mbps) and feed the DigiRig enough current.
+   - the **Waveshare 4-port USB hub HAT** (bought 2026-12-12) is not isolated, so it is not
+     a fix for a ground path. Leave it out until the drops are solved.
+3. **If it is RF:** ferrites on the TX and RX leads at the DigiRig, a counterpoise at the
+   antenna base (about 19 in for 2 m), shielding. A 25 W dummy load splits RF from current.
+4. **Then solder the cable,** ferrites close to the DigiRig, pin 7 (+8 V) insulated. Re-test.
+5. **Confirm the TX level decodes** (K1NOT-10 on 144.390), then set `TX_LEVEL` on the card
+   and in `files/digipack.default`.
+6. **Long digipeating run** on 144.390, and a run with the pack worn.
+7. **Stuck PTT is still possible** if USB dies mid-transmission. The radio's TOT is the only
+   backstop. Also stop Dire Wolf from looping on repeated drops.
+8. **Cleanup once debugging is done:**
+   - remove `/etc/systemd/journald.conf.d/zz-debug-persistent.conf` (now also
+     `SyncIntervalSec=1s`) and `/var/log/journal` on the card
+   - remove `/root/digipack-display.bak` and `/root/digipack.default.bak` on the card
    - `sudo nmcli connection delete digipack-home` (the home Wi-Fi profile; see Rules)
+
+**Debugging notes:**
+- **Reset cause:** `vcgencmd get_rsts` reads `1000` after a power-on. A watchdog reset should
+  set the `20` bit (not seen yet). Raspberry Pi OS arms the hardware watchdog (1 min), so a
+  hang can look like a spontaneous reboot.
+- Without `SyncIntervalSec=1s` the journal syncs every 5 min and loses the crash.
+- SSH multiplexing drops with the Wi-Fi: use `-o ControlPath=none`, and run tests on the card
+  with `nohup`.
+
+**First failures, 2026-12-11 (before the re-route):** the first APRS frame dropped the whole
+USB tree and left **PTT stuck on** until the user cleared it. Two 2 s hand-mic key-ups then
+each rebooted the Pi, with the TX lead unplugged.
 
 **Other loose ends:**
 - **Rear-jack readings:** the 2.3 Ω / 2 Ω readings were taken with the plug *in* the radio. A
@@ -112,8 +120,9 @@ The hand-mic result proves **the new TX lead isn't the cause**.
 ## Rules for working on this
 
 - **Never key the transmitter without the user's explicit go for that test.** `tools/kiss-tx.py`
-  and anything that asserts RTS on the CP210x count as keying. Dire Wolf is configured with
-  **no beacons and no digipeating**, so it transmits only when a client sends a frame.
+  and anything that asserts RTS on the CP210x count as keying. **Starting Dire Wolf
+  may key it briefly too** (unconfirmed). There are no beacons, and digipeating is **off at
+  every boot**. While `digipack-digi` has it on, the radio transmits by itself.
 - **Confirm before state changes on the card:** package installs, service restarts, config
   edits, reboots. Read-only checks are fine.
 - **Secrets:**
@@ -144,12 +153,12 @@ unaffected).
 
 **Live state on the card (2026-12-12):**
 - **Dire Wolf:** `direwolf.service`, started via `/usr/local/sbin/digipack-direwolf`.
-  - Banner: `digipack: DigiRig audio card 0, PTT /dev/ttyUSB0 (RTS), TX 50%, RX 43%`.
+  - Banner: `digipack: DigiRig audio card 0, PTT /dev/ttyUSB0 (RTS), TX 22%, RX 43%, digipeat off`.
   - Logs: `journalctl -u direwolf -f`.
 - **DigiRig:** the CP210x is
   `usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_a44b7e421bcef011baa88cc5e9520995-if00-port0`.
-  The CM108 is `0d8c:0012`. The mixer is re-applied on every Dire Wolf start, so the
-  temporary `Speaker 8` from the TX test is gone and it's back at 18/37 (50%).
+  The CM108 is `0d8c:0012`. The mixer is re-applied on every Dire Wolf start
+  from `/etc/default/digipack`: `TX_LEVEL=22%` (Speaker 8/37), `RX_LEVEL=43%`.
 - **Generated Dire Wolf config:** `/run/direwolf/direwolf.conf`. `MYCALL K1NOT`, `PTT
   /dev/ttyUSB0 RTS`, `TXDELAY 30`, `TXTAIL 10`, KISS 8001, AGW 8000, no beacons.
 - **TEMPORARY:** `/etc/systemd/journald.conf.d/zz-debug-persistent.conf` (`Storage=persistent`,
@@ -163,7 +172,9 @@ unaffected).
   - Wi-Fi/AP state and clients, and the IP
   - TNC/DigiRig state and apps connected
   - the last station heard and its audio level
-  - RX/TX counts
+  - RX/TX counts and uptime
+  - a second page with the last 5 packets (RX, DIGI, TX)
+  - **Buttons:** hold GPIO23 for 1.5 s to toggle `WIDE1-1` digipeating; press GPIO24 to switch pages
 - **DigiRig:** a CM108 sound card plus a CP2102N serial chip, behind its own USB hub. PTT is
   on **RTS**. The cable goes into the DigiRig's **AUDIO** jack (TRRS):
   - **tip** = audio **in** (from the radio's speaker)
