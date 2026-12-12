@@ -1,0 +1,354 @@
+#!/usr/bin/python3
+"""digipack-display -- status screen for the 1.3" 240x240 ST7789 (Adafruit Mini PiTFT).
+
+Shows: AP state + client count, IP address(es), Dire Wolf / DigiRig state, how many
+apps are connected to KISS/AGW, last station heard (with audio level), RX/TX counts.
+
+Wiring is DigiPi's (verified in digipi-2.2-1 direwatch.py): SPI0 CE0, DC = GPIO25,
+backlight GPIO22 left at its power-on default (on). Panel init and the 80-row RAM
+offset + 180-degree rotation match adafruit_rgb_display.st7789 as DigiPi uses it.
+
+  digipack-display            run the screen (the systemd service)
+  digipack-display --png F    render one frame to F instead (no SPI/GPIO needed)
+  digipack-display --png F D  render canned state D (good|waiting|usb-eth|down)
+"""
+import functools
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+from PIL import Image, ImageDraw, ImageFont
+
+W = H = 240
+Y_OFFSET = 80          # visible 240 rows sit at RAM rows 80..319
+ROTATE = 180
+DC_GPIO = 25
+SPI_HZ = 24_000_000
+REFRESH = 2.0
+
+# palette mode: draw with indices, convert to RGB565 with bytes.translate (no numpy)
+PALETTE = {
+    "bg": (0, 0, 0), "fg": (230, 230, 230), "dim": (120, 120, 120),
+    "ok": (60, 220, 90), "warn": (255, 180, 0), "bad": (255, 60, 60),
+    "accent": (90, 170, 255), "bar": (25, 40, 70),
+}
+IDX = {name: i for i, name in enumerate(PALETTE)}
+HI = bytearray(256)
+LO = bytearray(256)
+for name, (r, g, b) in PALETTE.items():
+    c = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+    HI[IDX[name]], LO[IDX[name]] = c >> 8, c & 0xFF
+PAL_FLAT = [v for rgb in PALETTE.values() for v in rgb] + [0] * (768 - 3 * len(PALETTE))
+
+
+@functools.lru_cache(maxsize=None)
+def font(size, bold=False):
+    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    for d in ("/usr/share/fonts/truetype/dejavu",):
+        p = os.path.join(d, name)
+        if os.path.exists(p):
+            return ImageFont.truetype(p, size)
+    return ImageFont.load_default()
+
+
+
+
+# ---------------------------------------------------------------- status sources
+def sh(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=3).stdout
+    except Exception:
+        return ""
+
+
+def ap_state():
+    info = sh("iw", "dev", "wlan0", "info")
+    is_ap = re.search(r"^\s*type AP", info, re.M) is not None
+    ssid = (re.search(r"^\s*ssid (.+)$", info, re.M) or [None, ""])[1]
+    clients = sh("iw", "dev", "wlan0", "station", "dump").count("Station ") if is_ap else 0
+    return is_ap, ssid.strip(), clients
+
+
+def ipv4s():
+    out = []
+    for line in sh("ip", "-4", "-o", "addr", "show").splitlines():
+        m = re.match(r"\d+:\s+(\S+)\s+inet\s+([\d.]+)/", line)
+        if m and m.group(1) != "lo":
+            out.append((m.group(1), m.group(2)))
+    return out
+
+
+def digirig_present():
+    audio = False
+    try:
+        for c in os.listdir("/proc/asound"):
+            p = f"/proc/asound/{c}/usbid"
+            if c.startswith("card") and os.path.exists(p) and open(p).read().startswith("0d8c:"):
+                audio = True
+    except OSError:
+        pass
+    try:
+        ptt = any(n.startswith("usb-Silicon_Labs_CP210") for n in os.listdir("/dev/serial/by-id"))
+    except OSError:
+        ptt = False
+    return audio, ptt
+
+
+def tcp_clients(port):
+    """ESTABLISHED connections to a local listening port, from /proc/net/tcp{,6}."""
+    n, hexport = 0, f"{port:04X}"
+    for f in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            for line in open(f).readlines()[1:]:
+                parts = line.split()
+                if parts[1].rsplit(":", 1)[1] == hexport and parts[3] == "01":
+                    n += 1
+        except OSError:
+            pass
+    return n
+
+
+class DirewolfLog(threading.Thread):
+    """Follow direwolf's journal: count RX/TX, remember the last station heard."""
+    RX = re.compile(r"^\[\d+\.\d+\]\s+([A-Z0-9/-]+)>")
+    TX = re.compile(r"^\[\d+[HL]\]\s")
+    LVL = re.compile(r"^(\S+) audio level = (\d+)")
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.rx = self.tx = 0
+        self.last_call, self.last_level, self.last_time = None, None, None
+        self._level = {}
+
+    def run(self):
+        while True:
+            try:
+                p = subprocess.Popen(["journalctl", "-u", "direwolf", "-f", "-n", "0", "-o", "cat"],
+                                     stdout=subprocess.PIPE, text=True, errors="replace")
+                for line in p.stdout:
+                    line = line.strip()
+                    m = self.LVL.match(line)
+                    if m:
+                        self._level[m.group(1)] = int(m.group(2))
+                        continue
+                    m = self.RX.match(line)
+                    if m:
+                        self.rx += 1
+                        self.last_call, self.last_time = m.group(1), time.monotonic()
+                        self.last_level = self._level.pop(m.group(1), None)
+                    elif self.TX.match(line):
+                        self.tx += 1
+            except Exception:
+                pass
+            time.sleep(5)
+
+
+def ago(t):
+    if t is None:
+        return ""
+    s = int(time.monotonic() - t)
+    return f"{s}s" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h"
+
+
+# ---------------------------------------------------------------- rendering
+_rig_since = None                         # when both DigiRig chips were first seen (continuously)
+
+
+def gather():
+    global _rig_since
+    is_ap, ssid, clients = ap_state()
+    audio, ptt = digirig_present()
+    _rig_since = (_rig_since or time.monotonic()) if (audio and ptt) else None
+    return {
+        "rig_secs": time.monotonic() - _rig_since if _rig_since else 0,
+        "host": socket.gethostname(), "is_ap": is_ap, "ssid": ssid, "clients": clients,
+        "ips": ipv4s(), "dw": sh("systemctl", "is-active", "direwolf").strip(),
+        "restarts": restarts("direwolf"),
+        "audio": audio, "ptt": ptt, "apps": tcp_clients(8001) + tcp_clients(8000),
+    }
+
+
+def restarts(unit):
+    try:
+        return int(sh("systemctl", "show", "-p", "NRestarts", "--value", unit).strip() or 0)
+    except ValueError:
+        return 0
+
+
+def fit(d, text, bold, max_w, start, stop):
+    for size in range(start, stop - 1, -1):
+        f = font(size, bold)
+        if d.textlength(text, font=f) <= max_w:
+            return f
+    return font(stop, bold)
+
+
+def render(st, log):
+    """IP address first and biggest; then one coloured line each for Wi-Fi, radio, apps."""
+    img = Image.new("P", (W, H), IDX["bg"])
+    img.putpalette(PAL_FLAT)
+    d = ImageDraw.Draw(img)
+    d.fontmode = "1"                      # palette image: crisp, no blending
+
+    # status lines: (label, text, colour)
+    if st["is_ap"]:
+        n = st["clients"]
+        wifi = (f"{n} phone{'s' if n != 1 else ''}" if n else "no phones yet", "ok" if n else "warn")
+    elif st["ssid"]:                      # joined the home network (maintenance): no AP
+        wifi = ("home Wi-Fi \u00b7 no AP", "warn")
+    else:
+        wifi = ("AP down", "bad")
+    if st["dw"] == "active":
+        radio = ("ready", "ok")
+    elif not (st["audio"] or st["ptt"]):
+        radio = ("no DigiRig", "bad")
+    elif not (st["audio"] and st["ptt"]):
+        radio = ("DigiRig: no " + ("PTT" if st["audio"] else "audio"), "bad")
+    elif st.get("rig_secs", 0) > 20:      # DigiRig there 20 s+ and direwolf still not up: it keeps dying
+        radio = (f"crashing \u00d7{st['restarts']}", "bad")
+    else:
+        radio = ("starting\u2026" if st["dw"] in ("activating", "") else st["dw"], "warn")
+    apps = (f"{st['apps']} connected", "ok") if st["apps"] else ("none \u00b7 port 8001", "dim")
+
+    worst = "bad" if "bad" in (wifi[1], radio[1]) else "warn" if "warn" in (wifi[1], radio[1]) else "ok"
+
+    # title bar with an overall status dot
+    d.rectangle((0, 0, W, 28), fill=IDX["bar"])
+    d.text((8, 3), st["host"], font=font(20, True), fill=IDX["accent"])
+    if st["is_ap"] and st["ssid"] and st["ssid"] != st["host"]:
+        d.text((W - 30 - d.textlength(st["ssid"], font=font(13)), 8), st["ssid"], font=font(13), fill=IDX["dim"])
+    d.ellipse((W - 23, 7, W - 9, 21), fill=IDX[worst])
+
+    # the IP address: biggest thing on the screen
+    ips = st["ips"]
+    wl = [ip for ifn, ip in ips if ifn == "wlan0"]
+    main_ip = wl[0] if wl else (ips[0][1] if ips else None)
+    d.text((8, 33), "IP ADDRESS", font=font(13, True), fill=IDX["dim"])
+    if main_ip:
+        f = fit(d, main_ip, True, W - 16, 38, 20)
+        d.text((8, 48), main_ip, font=f, fill=IDX["fg"])
+    else:
+        d.text((8, 48), "no address", font=font(30, True), fill=IDX["bad"])
+    y = 92
+    others = [(ifn, ip) for ifn, ip in ips if ip != main_ip]
+    for ifn, ip in others[:1]:            # e.g. a USB-ethernet dongle
+        d.text((8, y - 3), f"{ifn} {ip}", font=font(16, True), fill=IDX["fg"])
+        y += 20
+    d.line((8, y, W - 8, y), fill=IDX["bar"], width=2)
+    y += 6
+
+    for label, (text, colour) in (("Wi-Fi", wifi), ("Radio", radio), ("Apps", apps)):
+        d.ellipse((8, y + 6, 20, y + 18), fill=IDX[colour if colour != "dim" else "dim"])
+        d.text((28, y + 3), label, font=font(15), fill=IDX["dim"])
+        d.text((80, y), text, font=fit(d, text, True, W - 84, 19, 13), fill=IDX[colour if colour != "dim" else "fg"])
+        y += 26
+
+    # footer: last heard + counters
+    if log.last_call:
+        lvl = f"  L{log.last_level}" if log.last_level is not None else ""
+        d.text((8, H - 41), f"Heard {log.last_call}{lvl}  {ago(log.last_time)}", font=font(15), fill=IDX["fg"])
+    d.text((8, H - 21), f"RX {log.rx}   TX {log.tx}", font=font(15), fill=IDX["dim"])
+    return img
+
+
+DEMOS = {
+    "home": dict(host="digipack", is_ap=False, ssid="HomeNet", clients=0, ips=[("wlan0", "192.168.1.50")],
+                 dw="active", audio=True, ptt=True, apps=0),
+    "crashing": dict(host="digipack", is_ap=True, ssid="digipack", clients=1, ips=[("wlan0", "192.168.73.1")],
+                     dw="activating", audio=True, ptt=True, apps=0, rig_secs=60, restarts=14),
+    "good": dict(host="digipack", is_ap=True, ssid="digipack", clients=1, ips=[("wlan0", "192.168.73.1")],
+                 dw="active", audio=True, ptt=True, apps=1),
+    "waiting": dict(host="digipack", is_ap=True, ssid="digipack", clients=0, ips=[("wlan0", "192.168.73.1")],
+                    dw="activating", audio=False, ptt=False, apps=0),
+    "usb-eth": dict(host="digipack", is_ap=True, ssid="digipack", clients=2,
+                    ips=[("wlan0", "192.168.73.1"), ("eth0", "192.168.1.214")],
+                    dw="active", audio=True, ptt=True, apps=0),
+    "down": dict(host="digipack", is_ap=False, ssid="", clients=0, ips=[], dw="failed",
+                 audio=True, ptt=False, apps=0),
+}
+
+
+# ---------------------------------------------------------------- ST7789 over spidev
+class ST7789:
+    def __init__(self):
+        import spidev
+        import gpiod
+        from gpiod.line import Direction, Value
+        self._Value = Value
+        self.spi = spidev.SpiDev()
+        self.spi.open(0, 0)
+        self.spi.max_speed_hz = SPI_HZ
+        self.spi.mode = 0
+        chip = "/dev/gpiochip0"
+        for c in sorted(os.listdir("/dev")):
+            if c.startswith("gpiochip"):
+                try:
+                    with gpiod.Chip("/dev/" + c) as ch:
+                        if ch.get_info().label.startswith("pinctrl-bcm"):
+                            chip = "/dev/" + c
+                            break
+                except OSError:
+                    pass
+        self.dc = gpiod.request_lines(chip, consumer="digipack-display", config={
+            DC_GPIO: gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.INACTIVE)})
+        for cmd, data, wait in ((0x01, None, 0.15), (0x11, None, 0.5), (0x3A, b"\x55", 0.01),
+                                (0x36, b"\x08", 0), (0x2A, bytes([0, 0, 0, W]), 0),
+                                (0x2B, bytes([0, Y_OFFSET, (H + Y_OFFSET) >> 8, (H + Y_OFFSET) & 0xFF]), 0),
+                                (0x21, None, 0.01), (0x13, None, 0.01), (0x29, None, 0.1), (0x36, b"\xc0", 0)):
+            self.cmd(cmd, data)
+            time.sleep(wait)
+
+    def _dc(self, high):
+        self.dc.set_value(DC_GPIO, self._Value.ACTIVE if high else self._Value.INACTIVE)
+
+    def cmd(self, c, data=None):
+        self._dc(False)
+        self.spi.writebytes([c])
+        if data:
+            self._dc(True)
+            self.spi.writebytes2(data)
+
+    def show(self, img):
+        idx = img.transpose(Image.Transpose.ROTATE_180).tobytes() if ROTATE == 180 else img.tobytes()
+        buf = bytearray(len(idx) * 2)
+        buf[0::2] = idx.translate(HI)
+        buf[1::2] = idx.translate(LO)
+        y0, y1 = Y_OFFSET, Y_OFFSET + H - 1
+        self.cmd(0x2A, bytes([0, 0, 0, W - 1]))
+        self.cmd(0x2B, bytes([y0 >> 8, y0 & 0xFF, y1 >> 8, y1 & 0xFF]))
+        self.cmd(0x2C, bytes(buf))
+
+
+def main():
+    log = DirewolfLog()
+    if len(sys.argv) >= 3 and sys.argv[1] == "--png":
+        if len(sys.argv) == 4:              # --png FILE DEMO: a canned state, for previews
+            log.rx, log.tx, log.last_call, log.last_level, log.last_time = 41, 3, "W7ABC-9", 47, time.monotonic() - 95
+            st = DEMOS[sys.argv[3]]
+        else:
+            st = gather()
+        render(st, log).convert("RGB").save(sys.argv[2])
+        return
+    log.start()
+    lcd = ST7789()
+    last, pushed = None, 0.0
+    while True:
+        try:
+            img = render(gather(), log)
+            frame = img.tobytes()
+            # unchanged screen: skip the 115 KB SPI push, but repaint every 30 s anyway in
+            # case RF from the transmitter garbled the panel
+            if frame != last or time.monotonic() - pushed > 30:
+                lcd.show(img)
+                last, pushed = frame, time.monotonic()
+        except Exception as e:  # keep the screen alive whatever a status probe does
+            print(f"digipack-display: {e}", file=sys.stderr, flush=True)
+        time.sleep(REFRESH)
+
+
+if __name__ == "__main__":
+    main()

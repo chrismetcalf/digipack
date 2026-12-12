@@ -1,0 +1,9 @@
+# A built image contains the home Wi-Fi PSK when built with a home profile: never commit one.
+*.img
+*.img.xz
+*.img.xz.sha256
+*.deb
+home-wifi.nmconnection
+.env
+__pycache__/
+digipack-screen.png

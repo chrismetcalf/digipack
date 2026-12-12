@@ -1,0 +1,32 @@
+# /etc/digipack/direwolf.conf.in -- Dire Wolf template for the digipack TNC.
+#
+# Do not run direwolf against this file directly. digipack-direwolf (the
+# direwolf.service ExecStart) finds the DigiRig on every start and writes
+# /run/direwolf/direwolf.conf with these placeholders filled in:
+#   @CARD@  ALSA card number of the DigiRig's CM108 sound chip (USB 0d8c:*)
+#   @PTT@   tty of the DigiRig's CP210x serial chip, whose RTS line keys the radio
+# That is what lets the DigiRig enumerate as any card / any ttyUSB and still work.
+#
+# Edit here, then: sudo systemctl restart direwolf
+
+ADEVICE plughw:@CARD@,0
+ARATE 48000
+ACHANNELS 1
+
+CHANNEL 0
+MYCALL K1NOT
+MODEM 1200
+PTT @PTT@ RTS
+
+# 300 ms key-up before data. KISS clients may override these per session.
+TXDELAY 30
+TXTAIL 10
+
+# The phone apps talk to these. KISS over TCP is what aprs.fi and RadioMail
+# use; it is advertised over mDNS by /etc/avahi/services/kiss-tnc.service
+# (Debian builds Dire Wolf without Avahi, so its own DNSSD option does nothing).
+KISSPORT 8001
+AGWPORT 8000
+
+# Deliberately nothing else: no beacons, no digipeating, no IGate. This box is
+# a TNC; the app on the phone decides what gets sent.

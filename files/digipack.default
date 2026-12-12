@@ -1,0 +1,7 @@
+# /etc/default/digipack -- DigiRig audio levels, applied on every direwolf start.
+# Tune, then: sudo systemctl restart direwolf
+#   RX: watch `journalctl -u direwolf -f`; Dire Wolf prints "audio level = N(..)"
+#       for each received packet -- aim for roughly 30-60.
+#   TX: raise until the far end decodes you reliably, then back off a little.
+TX_LEVEL=50%
+RX_LEVEL=43%   # KT-8900 rear jack, volume near minimum: packets at ~50 (2026-11-17)

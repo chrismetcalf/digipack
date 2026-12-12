@@ -1,0 +1,39 @@
+#!/bin/bash
+# /usr/local/sbin/digipack-direwolf -- find the DigiRig, set its mixer, run Dire Wolf.
+# Run by direwolf.service as the direwolf user. Exits non-zero (and systemd
+# retries every 5 s) while the DigiRig is not plugged in.
+set -euo pipefail
+
+TX_LEVEL=50%   # CM108 "Speaker" = audio into the radio's mic
+RX_LEVEL=30%   # CM108 "Mic" capture = audio from the radio's speaker
+# shellcheck disable=SC1091
+[ -r /etc/default/digipack ] && . /etc/default/digipack
+
+tmpl=/etc/digipack/direwolf.conf.in
+conf=${RUNTIME_DIRECTORY:-/run/direwolf}/direwolf.conf
+
+card=
+for f in /proc/asound/card*/usbid; do
+  [ -r "$f" ] || continue
+  case "$(cat "$f")" in
+    0d8c:*) card=${f#/proc/asound/card}; card=${card%%/*}; break ;;
+  esac
+done
+[ -n "$card" ] || { echo "digipack: no DigiRig sound chip (CM108, USB 0d8c:*) -- is the DigiRig plugged in?" >&2; exit 1; }
+
+ptt=
+for p in /dev/serial/by-id/usb-Silicon_Labs_CP210*; do
+  [ -e "$p" ] && { ptt=$(readlink -f "$p"); break; }
+done
+[ -n "$ptt" ] || { echo "digipack: no DigiRig PTT serial chip (CP210x) -- is the DigiRig plugged in?" >&2; exit 1; }
+
+# Mixer. "Mic playback" is the CM108's RX-to-TX monitor loop: left on, it
+# feeds received audio straight back out to the radio, so it is always muted.
+amixer -q -c "$card" sset Speaker "$TX_LEVEL" unmute    || echo "digipack: could not set Speaker" >&2
+amixer -q -c "$card" sset Mic capture "$RX_LEVEL" cap   || echo "digipack: could not set Mic capture" >&2
+amixer -q -c "$card" sset Mic playback 0% mute          || true
+amixer -q -c "$card" sset 'Auto Gain Control' off       || true
+
+sed -e "s|@CARD@|$card|g" -e "s|@PTT@|$ptt|g" "$tmpl" > "$conf"
+echo "digipack: DigiRig audio card $card, PTT $ptt (RTS), TX $TX_LEVEL, RX $RX_LEVEL"
+exec /usr/bin/direwolf -t 0 -c "$conf"

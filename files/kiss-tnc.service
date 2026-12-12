@@ -1,0 +1,12 @@
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<!-- /etc/avahi/services/kiss-tnc.service: advertise Dire Wolf's KISS-over-TCP
+     port as _kiss-tnc._tcp (https://github.com/hessu/aprs-specs/blob/master/TCP-KISS-DNS-SD.md),
+     which is what the aprs.fi iOS app browses for. -->
+<service-group>
+  <name replace-wildcards="yes">Dire Wolf on %h</name>
+  <service>
+    <type>_kiss-tnc._tcp</type>
+    <port>8001</port>
+  </service>
+</service-group>

@@ -1,0 +1,32 @@
+# /etc/NetworkManager/system-connections/digipack.nmconnection (mode 600)
+# The digipack access point. The PSK is deliberately simple: this is a field
+# radio gateway, not a LAN.
+[connection]
+id=digipack
+type=wifi
+interface-name=wlan0
+autoconnect=true
+autoconnect-priority=100
+
+[wifi]
+mode=ap
+ssid=digipack
+band=bg
+channel=6
+# brcmfmac power saving makes the AP drop clients; off.
+powersave=2
+
+[wifi-security]
+key-mgmt=wpa-psk
+proto=rsn
+pairwise=ccmp
+group=ccmp
+pmf=1
+psk=12345678
+
+[ipv4]
+method=shared
+address1=192.168.73.1/24
+
+[ipv6]
+method=disabled

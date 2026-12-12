@@ -1,0 +1,17 @@
+[Unit]
+Description=Dire Wolf KISS TNC on the DigiRig (digipack)
+After=sound.target
+# Keep retrying forever: the DigiRig may be plugged in long after boot.
+StartLimitIntervalSec=0
+
+[Service]
+User=direwolf
+Group=direwolf
+SupplementaryGroups=audio dialout plugdev
+RuntimeDirectory=direwolf
+ExecStart=/usr/local/sbin/digipack-direwolf
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=digipack status screen (1.3" ST7789 on SPI0)
+After=NetworkManager.service
+
+[Service]
+# root: needs /dev/spidev0.0, /dev/gpiochip*, and direwolf's journal
+ExecStart=/usr/local/sbin/digipack-display
+# The Zero W is one ARMv6 core shared with direwolf's demodulator: the screen yields.
+Nice=15
+Restart=always
+RestartSec=10
+StartLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target

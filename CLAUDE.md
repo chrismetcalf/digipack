@@ -1,0 +1,448 @@
+# digipack: minimal Dire Wolf TNC image for the KT-8900 manpack
+
+This repo builds an SD-card image for a **Pi Zero W + DigiRig** that turns the "KYT manpack"
+(a QYT KT-8900 mobile radio in a pack) into a KISS TNC for phone apps such as aprs.fi and
+RadioMail. It also holds the debugging record for the card and radio cable.
+
+Split out of `~/src/github.com/the infra repo/digipack/` on 2026-12-12. The history up to
+then lives in that repo's untracked copy, and everything that matters is restated here. It
+replaces the DigiPi `manpack` card (`the infra repo/digipi/`), which was unreliable with
+this radio and the DigiRig.
+
+---
+
+## ▶ Where we left off (2026-12-12): TX makes the Pi reboot
+
+**State:**
+- **RX works.**
+- **TX keys the radio, but key-up crashes the Pi.** The TX lead is built and wired (see
+  [Radio wiring](#radio-wiring-qyt-kt-8900-plain-not-d)).
+
+**What happened, in order (2026-12-11, times UTC):**
+
+1. **06:26:30, first TX test.**
+   - Claude lowered the DigiRig playback level to `Speaker` 8/37 (22%) and sent one APRS
+     status frame with `tools/kiss-tx.py`. Dire Wolf logged `[0L] K1NOT>APRS:>digipack TX test`.
+   - The radio keyed, but in that same second the **Pi's whole USB tree dropped**: the hub
+     `0424:2412`, the CP210x and the CM108.
+     ```
+     cp210x ttyUSB0: cp210x converter now disconnected
+     usb 1-1.2: USB disconnect
+     ```
+     A flood of `Indeed it is in host mode hprt0 = …` followed, then `usb1-port1: attempt
+     power cycle`.
+   - **PTT stayed asserted, so TX was stuck on** until the user cleared it.
+   - Dire Wolf exited and restart-looped on "no DigiRig sound chip".
+   - The user confirmed the TX light came on *only* when the frame was sent, so the lead
+     doesn't short PTT at rest.
+2. **The user replugged the DigiRig,** swapped the TX lead for the **stock hand mic** and keyed
+   it for 2 s. **The Pi rebooted** (a new boot at about 06:30).
+3. **The user re-routed the feedline and keyed the hand mic again.** **The Pi rebooted
+   again**, with the new boot at 06:32:33.
+   - **The status screen stayed lit through these reboots.** That's expected: the ST7789 keeps
+     its last frame while powered, and only a real power loss blanks it.
+   - So the 5 V rail probably didn't fully collapse. Either the Pi's SoC reset on a shallow
+     dip, or the USB host (dwc_otg) wedged the kernel.
+4. **The setup at the time:**
+   - **an antenna was connected** (no dummy load)
+   - **the radio and the Pi share one battery**
+   - the radio's power level was unknown
+5. **06:42, a persistent journal was enabled on the card (TEMPORARY),** so the next reboot
+   leaves evidence. Nothing has been keyed since; uptime was 9 min at 06:42 UTC.
+
+**Suspects, most likely first:**
+1. **A supply dip from the shared battery at key-up.** The radio draws several amps on TX.
+2. **The USB host falling over on a glitch, and then a hang or reset.**
+3. **RF ingress, especially common-mode current on the coax braid.** This is the build
+   plan's risk #4, with exactly this symptom: USB dropouts or Pi lockups **only when
+   transmitting**. Moving the feedline didn't help, but it isn't known whether a
+   common-mode choke is fitted (see
+   [The physical manpack](#the-physical-manpack-plan-vs-as-built)).
+
+The hand-mic result proves **the new TX lead isn't the cause**.
+
+**Next steps:**
+1. **Before any more keying:** the user sets the radio's **TOT** (30–60 s) and **low power**,
+   ideally into a **dummy load**.
+2. **The deciding test:** power the Pi from a **separate USB power bank**, then the user keys
+   the **hand mic** for 2 s. (If no power bank, just key again: the journal now persists.)
+   Then read:
+   ```
+   journalctl --list-boots
+   journalctl -b -1 -n 50 -o short-precise
+   dmesg | grep -iE 'voltage|usb'
+   ```
+   `vcgencmd get_throttled` only shows undervoltage since the current boot.
+   - **It survives on the power bank:** it's power. Fixes:
+     - give the radio and the Pi's 5 V converter separate runs straight to the battery
+       terminals
+     - a bulk capacitor (a few thousand µF) on the converter's input, or a converter that
+       tolerates the dip
+     - use low power
+   - **It still reboots:** it's RF, or the USB host on its own. Fixes:
+     - clip-on ferrites on the USB, audio and power leads
+     - test into a dummy load
+     - look at the dwc_otg/USB messages in `journalctl -b -1 -k`
+3. **Once a key-up is survivable:** put the TX lead back and send one frame with
+   `tools/kiss-tx.py`, **only after the user says go**. Start with `Speaker` low (8/37), raise
+   it until **K1NOT-10** (the home digipeater/iGate) decodes it, then watch aprs.fi for
+   `K1NOT`. Then set `TX_LEVEL` in `/etc/default/digipack` and `files/digipack.default`.
+4. **Fix the stuck-PTT failure mode.** When USB dies mid-transmission, RTS stays asserted. The
+   radio's TOT is the backstop; also consider whether the DigiRig or CP210x can fail safe.
+5. **Cleanup once debugging is done:**
+   - remove `/etc/systemd/journald.conf.d/zz-debug-persistent.conf` and `/var/log/journal` on
+     the card (the design is a RAM-only journal)
+   - `sudo nmcli connection delete digipack-home` (the home Wi-Fi profile; see Rules)
+
+**Other loose ends:**
+- **Rear-jack readings:** the 2.3 Ω / 2 Ω readings were taken with the plug *in* the radio. A
+  short inside the cable's plug would read the same. Confirm with the cable alone, which
+  should read open. It doesn't change the TX plan.
+- **RX level:** the radio's volume works only near minimum, where a small bump clips. A
+  resistor divider in the RX line would let the knob sit mid-travel.
+
+---
+
+## Rules for working on this
+
+- **Never key the transmitter without the user's explicit go for that test.** `tools/kiss-tx.py`
+  and anything that asserts RTS on the CP210x count as keying. Dire Wolf is configured with
+  **no beacons and no digipeating**, so it transmits only when a client sends a frame.
+- **Confirm before state changes on the card:** package installs, service restarts, config
+  edits, reboots. Read-only checks are fine.
+- **Secrets:**
+  - `.env` (`WIFI_SSID`/`WIFI_PSK`) is the user's to read. `stage-home-wifi.sh` is
+    **run by the user**, and Claude never reads `.env`.
+  - **An image built with the home profile contains the home PSK:** never share it, never
+    commit it (`.gitignore` covers `*.img*`).
+  - Delete the staged `home-wifi.nmconnection` on the build host after a build.
+- **Commit or push only when asked.**
+
+## Reaching the card
+
+| | |
+| --- | --- |
+| At home (now) | `ssh pi@<home-IP>` on the `digipack-home` NM profile (priority 200). Keys only. **No `~/.ssh/config` alias.** |
+| In the field | its own AP: SSID **`digipack`**, PSK **`12345678`**, `ssh pi@192.168.73.1` or `pi@digipack.local` |
+| sudo | NOPASSWD. `pi` password locked; login shell bash |
+| Clock | UTC; no RTC |
+
+**SSH over Wi-Fi is slow and stalls,** with output stuck for 60–120 s. wlan0 power save is on
+in station mode (RTT 4–321 ms, 10% loss). So:
+- use `timeout 100` or more, or run checks in the background
+- filter the `SSH may not work…`/`rptl.io` banner and the `setlocale` warning
+- a stall can also mean the card just rebooted: `ping` and `uptime` tell them apart
+
+The fix, not yet applied, would be `wifi.powersave=2` in an NM conf.d drop-in (AP mode is
+unaffected).
+
+**Live state on the card (2026-12-12):**
+- **Dire Wolf:** `direwolf.service`, started via `/usr/local/sbin/digipack-direwolf`.
+  - Banner: `digipack: DigiRig audio card 0, PTT /dev/ttyUSB0 (RTS), TX 50%, RX 43%`.
+  - Logs: `journalctl -u direwolf -f`.
+- **DigiRig:** the CP210x is
+  `usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_a44b7e421bcef011baa88cc5e9520995-if00-port0`.
+  The CM108 is `0d8c:0012`. The mixer is re-applied on every Dire Wolf start, so the
+  temporary `Speaker 8` from the TX test is gone and it's back at 18/37 (50%).
+- **Generated Dire Wolf config:** `/run/direwolf/direwolf.conf`. `MYCALL K1NOT`, `PTT
+  /dev/ttyUSB0 RTS`, `TXDELAY 30`, `TXTAIL 10`, KISS 8001, AGW 8000, no beacons.
+- **TEMPORARY:** `/etc/systemd/journald.conf.d/zz-debug-persistent.conf` (`Storage=persistent`,
+  `SystemMaxUse=32M`) plus `/var/log/journal/`.
+
+## Hardware
+
+- **Board:** an **original Pi Zero W v1.1** (single-core ARMv6, read off the silkscreen
+  2026-11-16), not a Zero 2 W.
+- **Screen:** 1.3" 240x240 ST7789 (Adafruit Mini PiTFT, DigiPi's wiring). It shows:
+  - Wi-Fi/AP state and clients, and the IP
+  - TNC/DigiRig state and apps connected
+  - the last station heard and its audio level
+  - RX/TX counts
+- **DigiRig:** a CM108 sound card plus a CP2102N serial chip, behind its own USB hub. PTT is
+  on **RTS**. The cable goes into the DigiRig's **AUDIO** jack (TRRS):
+  - **tip** = audio **in** (from the radio's speaker)
+  - **ring 1** = audio **out** (to the radio's mic)
+  - **ring 2** = PTT (pulled to ground to key)
+  - **sleeve** = ground
+- **Radio:** a **QYT KT-8900, plain, not a D** (the label checked 2026-11-17). Digirig's
+  KT-8900**D** cable table doesn't apply.
+- **Power:** the radio and the Pi currently share one battery (see the TX problem above).
+
+## The physical manpack: plan vs. as-built
+
+The build plan is the vault note
+`<vault>/01 - Personal/01.10 - Projects/01.10.50 - Radio/KT8900 Manpack Build Plan.md`
+(2,234 lines, last reviewed 2026-09-10/13, written before the build began). **It is a plan, not an
+as-built record,** and reality has since diverged:
+- it assumes a Pi Zero **2** W running DigiPi, with no screen
+- its §4 cable table is the KT-8900**D** one, which is wrong for this radio
+
+Its "📌 Settled" table near the top is its own summary. When it disagrees with this file,
+trust this file for anything measured.
+
+**The planned pack, from the plan:**
+
+| Area | Plan |
+| --- | --- |
+| Battery | **BtrPower 12 V 10 Ah LiFePO4**, 10 A BMS, 152.4 × 95.25 × 63.5 mm, about 1 kg |
+| Radio draw (third-party bench figures, ±20%) | RX 0.27 A; TX 2.7 A (VHF low) to 3.0–3.3 A (high). QYT rates the DC input 13.8 V, 7 A peak. **It won't transmit below 10 V.** |
+| Power layout | One battery feeding **two separately fused branches** on PowerPoles. The main fuse is **7.5–10 A** (it must blow before the 10 A BMS). The radio keeps its factory-fused lead. A **2 A** fuse protects a **12→5 V buck** (≥2 A out, input ≥14.6 V, a real switcher) that feeds the Pi. |
+| Wiring | 14 AWG on the radio branch, 20–22 AWG on the Pi branch; short, twisted 12 V/5 V leads; ferrites on both sides of the buck and on the USB lead. An optional DC-rated ≥10 A master switch on the connector edge. |
+| USB | A **USB HAT** on the GPIO header fans the Pi's one USB port out to the DigiRig and a cabled u-blox GPS puck. A micro-USB dongle hub is the field spare. |
+| Enclosure | A "Delta Bag" knock-off: clamshell, opens to the right, dual loop fields. The radio and electronics go on a laser-cut panel (two layers of 3 mm birch, 223 × 144 mm) Velcroed inside. The battery is in the opposite half or outside. Run it open to vent; the radio's fan edge faces right. |
+| Antenna | A ¼-wave whip on a fold-over hinge, on a **~490 mm aluminium MOLLE spine bonded to the coax shield as a counterpoise**. RG-316 through a drainage eyelet or SO-239 bulkhead. A roll-up J-pole for deployed use. **Plan: a common-mode choke at the feedpoint.** |
+| Callsign | The plan says **K1NOT-7**. digipack currently uses `MYCALL K1NOT`. |
+
+**Why it matters for the TX problem:** the plan's risk table predicted this failure.
+- **Risk #4, common-mode current on the coax braid:** "Pi/DigiRig lockups or USB dropouts
+  **only when transmitting**". The fix is a common-mode choke (several turns of coax through
+  a large ferrite, or a commercial 1:1 choke) at the feedpoint, plus a sane counterpoise.
+- **Risk #8a, USB hub RF sensitivity:** ferrite the hub's cable, and suspect the hub before
+  the radio. lsusb shows a **`0424:2412` hub** on the card, probably the HAT or DigiRig's own.
+- **Risk #3, buck-converter RF hash:** it raises the noise floor, so A/B test with the buck
+  off and on.
+- **Phase 4 (power integration)** includes "verify 5 V under load before connecting the Pi"
+  and a noise A/B test. It was never recorded as done.
+
+**As-built: unknown. Ask the user rather than assume.**
+- Is the Pi fed by the planned separately fused buck branch? Which converter, and is its
+  input range and output current known?
+- What fusing and wire are actually installed, and is there a master switch?
+- Is there a common-mode choke or any ferrites, and where?
+- Which antenna and mount, and how close is the whip to the Pi and DigiRig?
+- Is the USB HAT in use, and what is the `0424:2412` hub?
+- What power level is the radio on?
+
+The answers decide between suspects 1 and 3 at the top of this file.
+
+## Radio wiring (QYT KT-8900, plain, not D)
+
+**Rear 3.5 mm jack: RX only.** It's **3-pole**:
+- **tip** = switched speaker audio (the radio's speaker mutes when plugged in)
+- **ring** = a low-impedance line (~0.9 V DC on, ~2.3 Ω to ground off; likely an amp
+  output). It isn't MIC or PTT.
+- **sleeve** = ground
+
+A TRRS plug's ring 2 lands on the jack's sleeve contact, which is why it once looked 4-pole.
+Miklor's notes call this jack programming-only with no speaker jack; **this unit differs**.
+Its programming cable goes in the **front** 3.5 mm jack, which the manual labels "DATA,
+Programming Jack".
+
+**Front RJ-45 mic jack: TX.** The pinout comes from **QYT's own manual** ("Overview of the
+Front Panel", manual p. 2, drawn looking into the socket with pin 1 on the left):
+
+| Pin | Function | Wire (T568B patch-cable lead) | Goes to |
+| --- | --- | --- | --- |
+| 1 | Data Input | orange-white | unused |
+| 2 | RPT CTRL | orange | unused |
+| **3** | **MIC** | **green-white** | DigiRig **ring 1** (audio out) |
+| **4** | **MIC Ground** | **blue** | DigiRig **sleeve** |
+| **5** | **PTT** | **blue-white** | DigiRig **ring 2** (PTT) |
+| **6** | **GND** | **green** | DigiRig **sleeve** |
+| 7 | +8V DC Out | brown-white | **unused: cut back and insulate on its own** |
+| 8 | Null | brown | unused |
+
+- The manual is a scanned PDF with no text layer:
+  `https://www.qytradio.com/uploadfile/downloads/8900%E4%B8%AD%E6%80%A7%E8%8B%B1%E6%96%87%E8%AF%B4%E6%98%8E%E4%B9%A6.pdf`.
+  Render a page with `pdftoppm -r 200 -png -f 3 -l 3`; PDF page 3 is manual pp. 1–2.
+- The pinout matches an unverified KT-8900R post on the Digirig forum.
+- The user identified the wire colours by looking at the plug: brown is pin 8, blue is 4.
+- Check on the plug with the radio on: **pin 7↔6 ≈ +8 V** confirms the order isn't mirrored.
+
+**Current cable, as built 2026-12-11:**
+- DigiRig **tip ↔ rear-jack tip**, and **sleeve ↔ sleeve** (RX)
+- DigiRig **ring 2 → RJ-45 pin 5**, **ring 1 → pin 3**
+- sleeve → pins 4 and 6
+
+The radio's mic input wants tens of mV, so start with a low DigiRig TX level.
+
+## Image design: choices worth not re-deriving
+
+Base: Raspberry Pi OS Lite **trixie armhf** (`2026-10-06-raspios-trixie-armhf-lite`). It
+boots the Zero W (`kernel.img`) and the Zero 2 W (`kernel7.img`) from the same card.
+Everything is baked at build time, so **the card never needs internet**, to flash or to run.
+
+| | |
+| --- | --- |
+| Hostname | `digipack` (`digipack.local` over mDNS) |
+| AP | SSID `digipack`, PSK `12345678`, ch 6, 2.4 GHz, WPA2; **192.168.73.1/24**, DHCP via NM `shared` |
+| TNC | Dire Wolf 1.7 (rebuilt for ARMv6), **KISS TCP :8001**, AGW :8000, 1200 baud, `MYCALL K1NOT` |
+| Discovery | avahi advertises `_kiss-tnc._tcp` port 8001 as "Dire Wolf on digipack" |
+| Login | `pi`, **keys only**: the keys repo's 13 authorized_keys (from `the infra repo/the keys repo`); NOPASSWD sudo; password locked |
+
+**Phone setup:**
+- **aprs.fi (iOS):** join the `digipack` Wi-Fi, and the TNC appears under KISS TNC discovery.
+  aprs.fi 2.7.0 and later can also add a TCP TNC by hand.
+- **RadioMail:** Packet → KISS over TCP → host `192.168.73.1`, port `8001`.
+
+- **It's 32-bit because the board is a Zero W.**
+  - The first build (2026-11-14) used the arm64 Lite base. On the Zero W v1.1 the green LED
+    blinked **8 times in a loop** and nothing started. There's no ARMv6 kernel in an arm64
+    image, and the ARM1176 can't run AArch64 at all.
+  - `build.sh` now refuses to call an image good without:
+    - `kernel.img` and `bcm2708-rpi-zero-w.dtb`
+    - `arm_64bit` unset
+    - a `direwolf` whose ELF says `Tag_CPU_arch: v6`
+- **Dire Wolf is rebuilt here without NEON.** `build-direwolf-armv6.sh` produces
+  `direwolf_1.7+dfsg-2+deb13u1+armv6_armhf.deb`, held with `apt-mark hold`.
+  - **Why:** the archive's armhf direwolf carries `Tag_FP_arch: VFPv3` and
+    `Tag_Advanced_SIMD_arch: NEONv1`, with 387 NEON instructions across all 15 binaries.
+    Direwolf's `cmake/modules/FindCPUflags.cmake` `try_run()`s a NEON test on the *build*
+    machine and adds `-mfpu=neon` when it passes. On the Zero W the result dies with SIGILL
+    immediately.
+  - **The fix:** the script patches that test to `if(FALSE)`, rebuilds the package in a
+    throwaway chroot of the armhf base, and refuses the result if any ELF is tagged
+    NEON/VFPv3. `build.sh` checks the same for direwolf and the display's packages.
+  - **Not a problem:** other NEON-tagged libraries (openssl, libjpeg, libwebp, gcrypt,
+    nettle, abseil hwaes, `libarmmem-v7l`) pick their code path at runtime.
+- **Home Wi-Fi for maintenance (optional).**
+  - The user runs `stage-home-wifi.sh`. It reads `WIFI_SSID`/`WIFI_PSK` from this repo's
+    `.env` (or `$DIGIPACK_ENV`), prints only lengths, and ships a `digipack-home` NM profile
+    (mode 0600) to `the build host:~/digipack/home-wifi.nmconnection`. `build.sh`'s 5th argument
+    installs it.
+  - The profile has priority **200** vs the AP's **100**. NetworkManager holds Wi-Fi
+    autoconnect while a scan runs (NM 1.52 `nm-device-wifi.c`, `get_autoconnect_allowed()`).
+    So at home the card joins the LAN, and anywhere else it raises the AP.
+  - The screen shows "home Wi-Fi · no AP" in that mode.
+  - `.env` used to live in `~/src/github.com/the infra repo/.env`. This repo doesn't have
+    one yet: the user creates it, or sets `DIGIPACK_ENV`.
+- **One ARMv6 core** is shared by Dire Wolf's demodulator and everything else. So the status
+  screen:
+  - runs at `Nice=15`
+  - skips the 115 KB SPI push when the frame is unchanged
+  - repaints every 30 s regardless, because RF from the transmitter can garble an SPI panel
+- **No default gateway and no DNS in the DHCP offer**
+  (`/etc/NetworkManager/dnsmasq-shared.d/no-gateway.conf`).
+  - **Why:** iOS then keeps cellular for the internet (aprs.fi maps, RadioMail's CMS) and
+    uses this Wi-Fi only for the local subnet.
+  - NM `firewall-backend=none`.
+  - Checked against NM 1.52 `nm-dnsmasq-manager.c`: NM only adds `option:router` and
+    `dns-server` when the interface has a default route or nameservers, and ours has neither.
+- **Dire Wolf's own `DNSSD` does nothing here.** Debian's build isn't linked against
+  libavahi-client, so the advertisement is a static avahi service file instead. It's
+  advertised even while Dire Wolf is down; the app then connects and gets refused.
+- **The DigiRig is found at every start, not configured.**
+  - `direwolf.service` runs `/usr/local/sbin/digipack-direwolf`. It finds the CM108 through
+    `/proc/asound/card*/usbid` and the PTT tty through
+    `/dev/serial/by-id/usb-Silicon_Labs_CP210*`.
+  - It fills `/etc/digipack/direwolf.conf.in` into `/run/direwolf/direwolf.conf`, sets the
+    mixer and execs Dire Wolf.
+  - No DigiRig means exit 1 with a message. `Restart=always` every 5 s with
+    `StartLimitIntervalSec=0`, so plugging the DigiRig in after boot just works.
+  - Our `/etc/systemd/system/direwolf.service` overrides Debian's unit in `/usr/lib`.
+- **The mixer is set on every start:**
+  - `Speaker` = TX level and `Mic` capture = RX level, both from `/etc/default/digipack`.
+    The current values are `TX_LEVEL=50%` and `RX_LEVEL=43%`.
+  - `Mic` **playback** is always muted: it's the CM108's RX→TX monitor loop.
+  - AGC is off.
+- **Status screen** (`digipack-display.service`, root, 2 s refresh).
+  - **Wiring** is from DigiPi 2.2-1's `direwatch.py`: SPI0 CE0, **DC = GPIO25**, 24 MHz,
+    240x240 with the visible area at RAM rows 80–319, rotated 180°. The backlight (GPIO22) is
+    left at its power-on default.
+  - **Driver:** its own ~40-line spidev + libgpiod driver, no Blinka and no numpy. Frames are
+    drawn in PIL palette mode and turned into RGB565 with `bytes.translate`.
+  - `digipack-display --png F` renders one frame to a file.
+- **Reliability settings:**
+  - the journal is RAM-only (`Storage=volatile`, 16 MB); this card has a temporary override,
+    see above
+  - cloud-init, the userconfig wizard, Bluetooth (`dtoverlay=disable-bt`), onboard audio, the
+    apt/man-db timers and rpi-eeprom-update are all disabled
+  - **root is still read-write.** `sudo raspi-config nonint do_overlayfs 0` plus a reboot on
+    the running card would make it power-cut-proof.
+- **Wi-Fi:**
+  - `cfg80211.ieee80211_regdom=US` in cmdline
+  - `digipack-rfkill.service` unblocks Wi-Fi before NM
+  - AP `powersave=2` (off) and `pmf=1` (disabled), to keep the brcmfmac AP on plain WPA2-PSK
+  - `/etc/modprobe.d/brcmfmac-digipack.conf` sets `brcmfmac.feature_disable=0x182000` (FWAUTH
+    bit 20 + SAE bit 19 + FWSUP bit 13, from `rpi-6.18.y` `brcmfmac/feature.h`). It's a fix
+    for phones failing to join the AP, **still untested in AP mode** (see Field history).
+
+## Build (on the build host)
+
+the build host is in `the infra repo/the build host/`: an arm64 kernel with 32-bit compat, so the armhf
+chroot runs natively, and NOPASSWD sudo.
+- **The kit** lives in `the build host:~/digipack/`: `src/` (a copy of this repo's build files),
+  `authorized_keys` and `burn.sh`.
+- **Disk:** the build host's disk is tight. It was 88% after a cleanup on 2026-12-11; see its doc.
+
+```
+cd ~/digipack
+xz -dk 2026-10-06-raspios-trixie-armhf-lite.img.xz      # sha256 in armhf-base.img.xz.sha256
+sudo ./src/build-direwolf-armv6.sh 2026-10-06-raspios-trixie-armhf-lite.img debs
+# optional, the USER runs (from this repo): ./stage-home-wifi.sh
+sudo ./src/build.sh 2026-10-06-raspios-trixie-armhf-lite.img authorized_keys digipack.img \
+     debs/direwolf_*+armv6_armhf.deb [home-wifi.nmconnection]
+rm -f home-wifi.nmconnection                             # holds the home PSK
+xz -T0 -k digipack.img
+```
+
+- **Base image:** from
+  `downloads.raspberrypi.com/raspios_lite_armhf/images/raspios_lite_armhf-2026-10-06/`.
+- **What `build.sh` does:**
+  - copies the base and grows root by 512 MiB
+  - chroot-installs direwolf and drops in `files/`
+  - enables and disables units, and edits `cmdline.txt`/`config.txt`
+  - `fstrim`s, so the `.xz` compresses better
+  - prints its checks and exits non-zero if any fail
+
+  It takes about 2 min plus the xz.
+- **The current card was built 2026-11-16 01:32** (armhf, ARMv6 direwolf, home Wi-Fi profile).
+  `digipack.img.xz` is 549 MB, sha256 `55cc1e6f…`, and passed 25/25 checks.
+- **It contains the home PSK.** Copies are at the build host `~/digipack/digipack.img*` and the file server
+  `~/digipack/`.
+- `files/digipack.default` has had `RX_LEVEL=43%` since then; that change isn't in an image yet.
+
+## Flash
+
+- **Any flasher works:** Raspberry Pi Imager → *Use custom*, balenaEtcher, or `dd`, with
+  `digipack.img.xz`.
+- **Don't use Imager's "OS customisation":** cloud-init is disabled.
+- **From the build host:** `sudo ./burn.sh digipack.img /dev/sdX --yes`. Use a USB **2** port for the
+  Alcor reader; see `the infra repo/digipi/CLAUDE.md`. Without `--yes` it only prints
+  what it would do. It refuses the disk holding `/`.
+- **Offline kit on the file server `~/digipack/`:** the image `.xz` and its `.sha256`, plus
+  `balenaEtcher/` v2.1.9 (macOS, Windows and Linux builds, verified). From Windows it's
+  `a Windows share`.
+
+## Field history (oldest first)
+
+- **2026-11-16, armhf build on the Zero W v1.1:**
+  - It boots, and the `digipack` SSID is visible, but **phones can't join with the PSK**
+    (iOS reports a wrong password).
+  - This matches a DigiPi-group report about trixie (6.18 `rpi-v6`) hotspots on the Zero W
+    v1.1: `nl80211: kernel reports: key setting validation failed` / `supplicant-timeout`.
+  - The `feature_disable=0x182000` fix is baked into the 01:32 build but **not yet tested in
+    AP mode**, because the card has been on home Wi-Fi.
+  - A RAM-only journal leaves no log of a failed join. A future build could dump the
+    NM/wpa_supplicant/brcmfmac logs to the FAT partition.
+- **2026-11-16, Dire Wolf crash-looped** on the archive's NEON build. Fixed by
+  `build-direwolf-armv6.sh`. Since then Dire Wolf runs, with the banner `gpsd hamlib
+  cm108-ptt`.
+- **Avahi discovery works.** the build host resolves "Dire Wolf on digipack" → <home-IP>:8001, and
+  aprs.fi on the iPhone listed the TNC.
+- **RX debugging, 2026-11-16 → 17:**
+  - The audio started out about 30 dB too low (−78 dBFS). The first cable followed
+    Digirig's KT-8900**D** table, which is wrong for this radio: the plain KT-8900 has speaker
+    audio on the rear jack's **tip**, where the D has PTT.
+  - **RX was fixed with an RX-only cable** (tip↔tip, sleeve↔sleeve):
+    - At volume ¼ the DigiRig's analog input clipped. At volume near minimum, hiss was about
+      −19 dBFS and Dire Wolf decoded K1NOT-10's packets at level 27–29.
+    - `RX_LEVEL` was raised to **43%** (Mic Capture 15). Packets now arrive at **49–52**,
+      against a target of 50.
+- **2026-12-11, TX lead built** (front RJ-45, above).
+  - The rear jack was confirmed 3-pole, with no MIC or PTT.
+  - The first TX test led to the USB drop and reboots described at the top.
+
+## Related, in `~/src/github.com/the infra repo/`
+
+- `digipi/`: the old DigiPi `manpack` card, the origin of `burn.sh`, and the Alcor
+  card-reader notes.
+- `the build host/CLAUDE.md`: the build host. Its rsnapshot problem is filling its disk.
+- `the file server/CLAUDE.md`: the offline flashing kit and its Samba share.
+- `the keys repo/`: the source of the 13 `authorized_keys` baked into the image.
+- `the home iGate/` and `graywolf/`: the home station (K1NOT-10) that hears digipack's test
+  packets. To check that a packet reached APRS-IS, use the `aprs` skill or aprs.fi for
+  `K1NOT`.
+- **The original build plan** is in the vault note `01 - Personal/01.10 - Projects/01.10.50 -
+  Radio/KT8900 Manpack Build Plan.md`. Its §4 cable table is the KT-8900D one, which is
+  wrong for this radio.
