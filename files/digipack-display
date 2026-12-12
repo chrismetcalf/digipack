@@ -2,7 +2,8 @@
 """digipack-display -- status screen for the 1.3" 240x240 ST7789 (Adafruit Mini PiTFT).
 
 Shows: AP state + client count, IP address(es), Dire Wolf / DigiRig state, how many
-apps are connected to KISS/AGW, last station heard (with audio level), RX/TX counts.
+apps are connected to KISS/AGW, last station heard (audio level, time since), RX/TX counts,
+uptime (a low number after a key-up means the Pi rebooted).
 
 Wiring is DigiPi's (verified in digipi-2.2-1 direwatch.py): SPI0 CE0, DC = GPIO25,
 backlight GPIO22 left at its power-on default (on). Panel init and the 80-row RAM
@@ -154,6 +155,24 @@ def ago(t):
     return f"{s}s" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h"
 
 
+def uptime():
+    try:
+        return float(open("/proc/uptime").read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def fmt_uptime(secs):
+    """Minutes once past the first one, so an idle screen still skips the SPI push."""
+    s = int(secs)
+    m, h, days = s // 60, s // 3600, s // 86400
+    if s < 60:
+        return f"{s}s"
+    if h < 1:
+        return f"{m}m"
+    return f"{h}h {m % 60:02d}m" if days < 1 else f"{days}d {h % 24}h"
+
+
 # ---------------------------------------------------------------- rendering
 _rig_since = None                         # when both DigiRig chips were first seen (continuously)
 
@@ -169,6 +188,7 @@ def gather():
         "ips": ipv4s(), "dw": sh("systemctl", "is-active", "direwolf").strip(),
         "restarts": restarts("direwolf"),
         "audio": audio, "ptt": ptt, "apps": tcp_clients(8001) + tcp_clients(8000),
+        "uptime": uptime(),
     }
 
 
@@ -247,11 +267,18 @@ def render(st, log):
         d.text((80, y), text, font=fit(d, text, True, W - 84, 19, 13), fill=IDX[colour if colour != "dim" else "fg"])
         y += 26
 
-    # footer: last heard + counters
+    # footer: last heard + counters + uptime
     if log.last_call:
         lvl = f"  L{log.last_level}" if log.last_level is not None else ""
-        d.text((8, H - 41), f"Heard {log.last_call}{lvl}  {ago(log.last_time)}", font=font(15), fill=IDX["fg"])
-    d.text((8, H - 21), f"RX {log.rx}   TX {log.tx}", font=font(15), fill=IDX["dim"])
+        heard, colour = f"Heard {log.last_call}{lvl}  {ago(log.last_time)} ago", "fg"
+    else:
+        heard, colour = "No packets heard yet", "dim"
+    d.text((8, H - 41), heard, font=fit(d, heard, False, W - 16, 15, 11), fill=IDX[colour])
+    up = f"up {fmt_uptime(st['uptime'])}" if st.get("uptime") is not None else ""
+    up_w = d.textlength(up, font=font(15))
+    d.text((W - 8 - up_w, H - 21), up, font=font(15), fill=IDX["fg"])
+    counts = f"RX {log.rx}   TX {log.tx}"
+    d.text((8, H - 21), counts, font=fit(d, counts, False, W - 26 - up_w, 15, 10), fill=IDX["dim"])
     return img
 
 
@@ -261,7 +288,7 @@ DEMOS = {
     "crashing": dict(host="digipack", is_ap=True, ssid="digipack", clients=1, ips=[("wlan0", "192.168.73.1")],
                      dw="activating", audio=True, ptt=True, apps=0, rig_secs=60, restarts=14),
     "good": dict(host="digipack", is_ap=True, ssid="digipack", clients=1, ips=[("wlan0", "192.168.73.1")],
-                 dw="active", audio=True, ptt=True, apps=1),
+                 dw="active", audio=True, ptt=True, apps=1, uptime=86340),
     "waiting": dict(host="digipack", is_ap=True, ssid="digipack", clients=0, ips=[("wlan0", "192.168.73.1")],
                     dw="activating", audio=False, ptt=False, apps=0),
     "usb-eth": dict(host="digipack", is_ap=True, ssid="digipack", clients=2,
