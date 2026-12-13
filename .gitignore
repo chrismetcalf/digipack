@@ -7,3 +7,4 @@ home-wifi.nmconnection
 .env
 __pycache__/
 digipack-screen.png
+*.ko.xz

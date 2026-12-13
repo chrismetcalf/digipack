@@ -1,0 +1,33 @@
+digipack: cp210x: do not raise RTS (= PTT) when the port is opened.
+
+Against drivers/usb/serial/cp210x.c from Linux 6.18.50. Applied by build-cp210x.sh.
+
+--- a/cp210x.c
++++ b/cp210x.c
+@@ -298,6 +298,18 @@
+ 	bool			rts;
+ };
+ 
++/*
++ * digipack: start at B0 so that opening the port does not raise DTR/RTS. On the
++ * DigiRig RTS is the radio's PTT, and the tty core raises it on every open unless
++ * the speed is B0, which keys the transmitter. TIOCMSET still works at B0.
++ */
++static void cp210x_init_termios(struct tty_struct *tty)
++{
++	tty->termios.c_cflag &= ~(CBAUD | CIBAUD);
++	tty->termios.c_ispeed = 0;
++	tty->termios.c_ospeed = 0;
++}
++
+ static struct usb_serial_driver cp210x_device = {
+ 	.driver = {
+ 		.name =		"cp210x",
+@@ -309,6 +321,7 @@
+ 	.open			= cp210x_open,
+ 	.close			= cp210x_close,
+ 	.break_ctl		= cp210x_break_ctl,
++	.init_termios		= cp210x_init_termios,
+ 	.set_termios		= cp210x_set_termios,
+ 	.tx_empty		= cp210x_tx_empty,
+ 	.throttle		= usb_serial_generic_throttle,

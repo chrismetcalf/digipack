@@ -1,6 +1,6 @@
 #!/bin/bash
 # tools/start-test.sh -- run ON THE CARD: start Dire Wolf 5 times, 4 s each, and count USB
-# drops per start. MAY KEY THE TRANSMITTER: only with the user's go. Always ends stopped.
+# drops per start. KEYS THE TRANSMITTER with the stock cp210x driver: only with the user's go. Always ends stopped.
 trap 'sudo systemctl stop direwolf' EXIT
 drops=0
 for i in 1 2 3 4 5; do

@@ -11,7 +11,37 @@ this radio and the DigiRig.
 
 ---
 
-## ▶ Where we left off (2026-12-12, 18:20 UTC): TX side knocks the DigiRig off USB
+## ▶ Where we left off (2026-12-13, 10:25 UTC): startup keying fixed, USB drops unexplained
+
+**2026-12-13 in short:**
+- **Starting Dire Wolf did key the radio** (TX light seen on 5 of 5 starts). Linux raises RTS, which
+  is PTT, whenever the serial port is opened. **Fixed** with a patched `cp210x` driver, see
+  "Startup keying" below: 0 flashes in 5 starts.
+- **The USB drops did not come back,** on either supply, so **the buck is not shown to be the
+  cause.** All at full power, TX lead in, old USB cable, no isolator:
+
+  | Test | TX light | Drops |
+  | --- | --- | --- |
+  | 5 starts, battery pack, stock driver | flashed | 0 of 5 |
+  | 5 starts, **buck**, stock driver (the setup that dropped 4 of 5 on 12-12) | 5 of 5 | 0 of 5 |
+  | 5 starts, buck, patched driver | none | 0 of 5 |
+  | 1 APRS frame, buck, patched driver | one flash, then off | 0 of 1 |
+
+- **What changed since 12-12:** the DigiRig's USB cable was unplugged and replugged, the Pi's power
+  lead was swapped twice, and things in the pack probably moved. Suspects: a poor USB or power
+  connection, or cable position (RF).
+- **The isolator plus a new USB cable did not work:** the DigiRig never enumerated
+  (`usb usb1-port1: attempt power cycle`). Not yet known which of the two is at fault.
+- **Dire Wolf is stopped by hand** but enabled, so it starts at the next boot.
+
+**Next (2026-12-13):** fit the Waveshare hub HAT on its own (check it fits with the screen on the
+GPIO header). Test before and after with real APRS frames, or with the stock driver and
+`start-test.sh`: the patched driver no longer keys at start, so that script no longer provokes
+drops. Nothing is failing now, so a clean run with the HAT proves little by itself.
+
+The rest of this section is the 2026-12-12 record.
+
+### 2026-12-12: TX side knocks the DigiRig off USB
 
 **State:**
 - **RX works.** On 144.390 it decodes K1NOT-10. Volume was knocked up to level 194, then
@@ -62,11 +92,7 @@ and systemd restarts it 5 s later, so **one bad start can loop**.
 - A drop on a Dire Wolf start needs the radio on **and** the TX lead connected.
 - **Power side is the main suspect**, from one 0-of-5 run. Not yet repeated, and not yet
   shown to come back on the buck. Changing supplies may also have moved cables.
-- **The theory that each start keys the radio is UNCONFIRMED.** Linux normally raises RTS
-  (PTT) when a serial port is opened, but on the battery-pack run the user thought the TX
-  light did not blink at all. Nobody has reported watching the light on a buck run. If it
-  doesn't blink there either, the drops need no transmission, which points at current through
-  the TX lead's ground or PTT wire, not RF.
+- Each start keyed the radio (confirmed 2026-12-13), so these runs were all short transmissions.
 - The TX and RX leads have **no ferrites**. The user plans to solder the cable up properly.
 
 **Next steps:**
@@ -120,8 +146,9 @@ each rebooted the Pi, with the TX lead unplugged.
 ## Rules for working on this
 
 - **Never key the transmitter without the user's explicit go for that test.** `tools/kiss-tx.py`
-  and anything that asserts RTS on the CP210x count as keying. **Starting Dire Wolf
-  may key it briefly too** (unconfirmed). There are no beacons, and digipeating is **off at
+  and anything that asserts RTS on the CP210x count as keying. So does `tools/rts-check.py`.
+  **Starting Dire Wolf keys it briefly too with the stock `cp210x` driver** (any image without
+  the patch, or after a kernel update). There are no beacons, and digipeating is **off at
   every boot**. While `digipack-digi` has it on, the radio transmits by itself.
 - **Confirm before state changes on the card:** package installs, service restarts, config
   edits, reboots. Read-only checks are fine.
@@ -151,7 +178,8 @@ in station mode (RTT 4–321 ms, 10% loss). So:
 The fix, not yet applied, would be `wifi.powersave=2` in an NM conf.d drop-in (AP mode is
 unaffected).
 
-**Live state on the card (2026-12-12):**
+**Live state on the card (2026-12-13):**
+- **Patched `cp210x` driver** in `/lib/modules/6.18.50+rpt-rpi-v6/updates/` (see "Startup keying").
 - **Dire Wolf:** `direwolf.service`, started via `/usr/local/sbin/digipack-direwolf`.
   - Banner: `digipack: DigiRig audio card 0, PTT /dev/ttyUSB0 (RTS), TX 22%, RX 43%, digipeat off`.
   - Logs: `journalctl -u direwolf -f`.
@@ -303,6 +331,20 @@ Front Panel", manual p. 2, drawn looking into the socket with pin 1 on the left)
 - sleeve → pins 4 and 6
 
 The radio's mic input wants tens of mV, so start with a low DigiRig TX level.
+
+## Startup keying and the patched cp210x driver
+
+- **Cause:** the kernel's `tty_port_block_til_ready()` raises DTR and RTS on every open unless the
+  port's speed is 0 (B0). Dire Wolf clears RTS straight away, but the radio has already keyed. No
+  Dire Wolf setting avoids it.
+- **Fix:** `kernel/cp210x-no-rts-on-open.patch` makes the port start at B0. Nothing is sent over
+  the port, and PTT switching still works at B0.
+- **Build:** `kernel/build-cp210x.sh [--install]` on the card (headers and gcc are in the base
+  image; it downloads the driver source unless given one). The undo is in its header.
+- **Check, RADIO OFF:** `sudo python3 tools/rts-check.py`. Stock driver: RTS ON after open.
+  Patched: off.
+- **Not in `build.sh` yet,** so a new image still keys at every boot. Built only for the Zero W's
+  v6 kernel. A kernel update on the card brings the stock driver back.
 
 ## Image design: choices worth not re-deriving
 
