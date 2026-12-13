@@ -29,9 +29,11 @@ dwdeb=${4:?$usage}
 homewifi=${5:-}
 here=$(cd "$(dirname "$0")" && pwd)
 F=$here/files
+K=$here/kernel
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo)" >&2; exit 1; }
 case $(uname -m) in aarch64|armv7l|armv6l) ;; *) echo "this host is $(uname -m); the chroot needs an ARM host" >&2; exit 1;; esac
 [ -f "$src" ] && [ -s "$keys" ] && [ -d "$F" ] || { echo "missing base image, keys file or $F" >&2; exit 1; }
+[ -s "$K/build-cp210x.sh" ] && [ -s "$K/cp210x-no-rts-on-open.patch" ] || { echo "missing $K" >&2; exit 1; }
 [ "$src" != "$out" ] || { echo "out must differ from the base image" >&2; exit 1; }
 case $(basename "$dwdeb") in direwolf_*+armv6_armhf.deb) ;; *) echo "$dwdeb is not a direwolf_*+armv6_armhf.deb (build-direwolf-armv6.sh)" >&2; exit 1;; esac
 [ -f "$dwdeb" ] || { echo "no such file: $dwdeb" >&2; exit 1; }
@@ -80,6 +82,17 @@ chroot "$R" env DEBIAN_FRONTEND=noninteractive LC_ALL=C DWDEB="/tmp/$(basename "
   apt-get -qq clean
   rm -rf /var/lib/apt/lists/*
 '
+
+echo "== cp210x driver that does not key the radio when its port is opened"
+install -d "$R/tmp/kernel"
+cp "$K/build-cp210x.sh" "$K/cp210x-no-rts-on-open.patch" "$R/tmp/kernel/"
+for d in "$R"/lib/modules/*/build; do           # every kernel the image has headers for (v6, v7)
+  kv=$(basename "$(dirname "$d")")
+  chroot "$R" env LC_ALL=C KVER="$kv" bash /tmp/kernel/build-cp210x.sh --install >"$R/tmp/kernel/$kv.log" 2>&1 \
+    || { tail -20 "$R/tmp/kernel/$kv.log" >&2; echo "cp210x build failed for $kv" >&2; exit 1; }
+  echo "  $kv"
+done
+find "$R/tmp" -mindepth 1 -delete
 
 echo "== files"
 install -Dm644 "$F/direwolf.conf.in"         "$R/etc/digipack/direwolf.conf.in"
@@ -182,6 +195,7 @@ ck "Zero W kernel + dtb (ARMv6)"       "[ -s $B/kernel.img ] && [ -s $B/bcm2708-
 ck "not forced 64-bit"                 "! grep -q '^arm_64bit=1' $B/config.txt"
 ck "direwolf is the +armv6 build, held" "chroot $R dpkg-query -W -f '\${Version}' direwolf | grep -q '+armv6\$' && chroot $R apt-mark showhold | grep -qx direwolf"
 ck "no NEON/VFPv3 in direwolf + display deps" "neon_free direwolf python3-spidev python3-libgpiod python3-pil"
+ck "patched cp210x wins on the v6 and v7 kernels" "( for v in v6 v7; do grep -q '^updates/cp210x\.ko' $R/lib/modules/*-rpi-\$v/modules.dep || exit 1; done )"
 ck "brcmfmac handshake offloads off"   "grep -q '^options brcmfmac feature_disable=0x182000\$' $R/etc/modprobe.d/brcmfmac-digipack.conf"
 if [ -n "$homewifi" ]; then
 ck "home Wi-Fi profile 600 root, outranks AP" "[ \"\$(stat -c %a:%U $HOME_NM)\" = 600:root ] && grep -q '^autoconnect-priority=200\$' $HOME_NM && grep -q '^autoconnect-priority=100\$' $AP && grep -q '^mode=infrastructure\$' $HOME_NM && grep -q '^psk=.' $HOME_NM"

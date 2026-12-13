@@ -4,8 +4,8 @@
 # retries every 5 s) while the DigiRig is not plugged in.
 set -euo pipefail
 
-TX_LEVEL=50%   # CM108 "Speaker" = audio into the radio's mic
-RX_LEVEL=30%   # CM108 "Mic" capture = audio from the radio's speaker
+TX_LEVEL=22%   # CM108 "Speaker" = audio into the radio's mic
+RX_LEVEL=43%   # CM108 "Mic" capture = audio from the radio's speaker
 # shellcheck disable=SC1091
 [ -r /etc/default/digipack ] && . /etc/default/digipack
 

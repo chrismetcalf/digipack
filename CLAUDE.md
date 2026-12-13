@@ -11,12 +11,15 @@ this radio and the DigiRig.
 
 ---
 
-## ▶ Where we left off (2026-12-13, 10:25 UTC): startup keying fixed, USB drops unexplained
+## ▶ Where we left off (2026-12-13, 10:45 UTC): working TNC, USB drops unexplained
 
-**2026-12-13 in short:**
-- **Starting Dire Wolf did key the radio** (TX light seen on 5 of 5 starts). Linux raises RTS, which
-  is PTT, whenever the serial port is opened. **Fixed** with a patched `cp210x` driver, see
-  "Startup keying" below: 0 flashes in 5 starts.
+**The pack works as a TNC end to end.** From aprs.fi on the user's phone (`K1NOT-4`): two beacons
+were heard and repeated by K1NOT-10, and a message to `WXBOT` was acked and answered over the air.
+
+- **TX audio decodes:** K1NOT-10 logged 11 of 11 `kiss-tx.py` frames at `TX_LEVEL=22%`. That was
+  strong signal at close range, so it says nothing about range or exact deviation.
+- **RX level is 53-57.** The user put a paint mark on the radio's volume knob at that position.
+- **Starting Dire Wolf no longer keys the radio** (patched `cp210x` driver, see "Startup keying").
 - **The USB drops did not come back,** on either supply, so **the buck is not shown to be the
   cause.** All at full power, TX lead in, old USB cable, no isolator:
 
@@ -25,21 +28,32 @@ this radio and the DigiRig.
   | 5 starts, battery pack, stock driver | flashed | 0 of 5 |
   | 5 starts, **buck**, stock driver (the setup that dropped 4 of 5 on 12-12) | 5 of 5 | 0 of 5 |
   | 5 starts, buck, patched driver | none | 0 of 5 |
-  | 1 APRS frame, buck, patched driver | one flash, then off | 0 of 1 |
+  | 1 + 10 APRS frames, buck, patched driver | not counted for the 10 | 0 of 11 |
+  | 3 packets from aprs.fi, buck, patched driver | not recorded | 0 of 3 |
 
 - **What changed since 12-12:** the DigiRig's USB cable was unplugged and replugged, the Pi's power
   lead was swapped twice, and things in the pack probably moved. Suspects: a poor USB or power
   connection, or cable position (RF).
 - **The isolator plus a new USB cable did not work:** the DigiRig never enumerated
   (`usb usb1-port1: attempt power cycle`). Not yet known which of the two is at fault.
-- **Dire Wolf is stopped by hand** but enabled, so it starts at the next boot.
 
-**Next (2026-12-13):** fit the Waveshare hub HAT on its own (check it fits with the screen on the
-GPIO header). Test before and after with real APRS frames, or with the stock driver and
-`start-test.sh`: the patched driver no longer keys at start, so that script no longer provokes
-drops. Nothing is failing now, so a clean run with the HAT proves little by itself.
+**Next:**
+1. One-hour digipeating run on 144.390 (needs the user's go).
+2. Winlink over packet with RadioMail. Untested.
+3. Fit the Waveshare hub HAT on its own (check it fits with the screen on the GPIO header). The
+   "before" result is 10 frames, 0 drops. `start-test.sh` no longer keys, so it no longer provokes
+   drops unless the stock driver is put back.
+4. Test the pack closed and worn, and the AP away from home (phones joining is still untested).
+5. Build and test a new image: `build.sh` now includes the patched driver and the 22% TX level,
+   but **has not been run since**. the build host's disk was 100% full on 2026-12-13.
 
-The rest of this section is the 2026-12-12 record.
+**Did the home station hear it?** `ssh <the home iGate>` (now the Graywolf host), then
+`journalctl -u graywolf --since ... | grep 'source=K1NOT'`. aprs.fi's lookup only finds stations
+that sent a position. **Before sending test frames, check Dire Wolf's log for received packets:**
+on 2026-12-13 the radio was on 144.390 when everyone thought it wasn't.
+
+The rest of this section is the 2026-12-12 record. Its State and Next steps are superseded above
+where they differ.
 
 ### 2026-12-12: TX side knocks the DigiRig off USB
 
@@ -50,10 +64,6 @@ The rest of this section is the 2026-12-12 record.
   released, but the DigiRig still drops off USB in some conditions.
 - **The Pi no longer reboots.** No reboot was seen on 2026-12-12, only USB drops. Dire Wolf
   recovers from a single drop in about 6 s.
-- **The TX audio level is not confirmed to decode.** The card has `TX_LEVEL=22%` (Speaker 8,
-  provisional); `files/digipack.default` still says 50%.
-- **Parked mid-test:** Dire Wolf was stopped by hand, but is enabled, so **it starts at the
-  next boot**. Keep the radio off until that is dealt with.
 
 **The failure signature** (the whole DigiRig: hub, CP2102N, CM108):
 ```
@@ -111,8 +121,7 @@ and systemd restarts it 5 s later, so **one bad start can loop**.
 3. **If it is RF:** ferrites on the TX and RX leads at the DigiRig, a counterpoise at the
    antenna base (about 19 in for 2 m), shielding. A 25 W dummy load splits RF from current.
 4. **Then solder the cable,** ferrites close to the DigiRig, pin 7 (+8 V) insulated. Re-test.
-5. **Confirm the TX level decodes** (K1NOT-10 on 144.390), then set `TX_LEVEL` on the card
-   and in `files/digipack.default`.
+5. ~~Confirm the TX level decodes~~ (done 2026-12-13).
 6. **Long digipeating run** on 144.390, and a run with the pack worn.
 7. **Stuck PTT is still possible** if USB dies mid-transmission. The radio's TOT is the only
    backstop. Also stop Dire Wolf from looping on repeated drops.
@@ -123,8 +132,8 @@ and systemd restarts it 5 s later, so **one bad start can loop**.
    - `sudo nmcli connection delete digipack-home` (the home Wi-Fi profile; see Rules)
 
 **Debugging notes:**
-- **Reset cause:** `vcgencmd get_rsts` reads `1000` after a power-on. A watchdog reset should
-  set the `20` bit (not seen yet). Raspberry Pi OS arms the hardware watchdog (1 min), so a
+- **Reset cause:** `vcgencmd get_rsts` reads `1000` after a power-on and `1020` after an
+  ordinary `reboot`, so the `20` bit alone doesn't prove a watchdog reset. Raspberry Pi OS arms the hardware watchdog (1 min), so a
   hang can look like a spontaneous reboot.
 - Without `SyncIntervalSec=1s` the journal syncs every 5 min and loses the crash.
 - SSH multiplexing drops with the Wi-Fi: use `-o ControlPath=none`, and run tests on the card
@@ -343,8 +352,9 @@ The radio's mic input wants tens of mV, so start with a low DigiRig TX level.
   image; it downloads the driver source unless given one). The undo is in its header.
 - **Check, RADIO OFF:** `sudo python3 tools/rts-check.py`. Stock driver: RTS ON after open.
   Patched: off.
-- **Not in `build.sh` yet,** so a new image still keys at every boot. Built only for the Zero W's
-  v6 kernel. A kernel update on the card brings the stock driver back.
+- **In images:** `build.sh` runs it for the v6 and v7 kernels and checks the result (added
+  2026-12-13, no image built since). Any image built before that keys at every boot.
+- A kernel update on the card brings the stock driver back.
 
 ## Image design: choices worth not re-deriving
 
@@ -422,7 +432,7 @@ Everything is baked at build time, so **the card never needs internet**, to flas
   - Our `/etc/systemd/system/direwolf.service` overrides Debian's unit in `/usr/lib`.
 - **The mixer is set on every start:**
   - `Speaker` = TX level and `Mic` capture = RX level, both from `/etc/default/digipack`.
-    The current values are `TX_LEVEL=50%` and `RX_LEVEL=43%`.
+    The current values are `TX_LEVEL=22%` and `RX_LEVEL=43%`.
   - `Mic` **playback** is always muted: it's the CM108's RX→TX monitor loop.
   - AGC is off.
 - **Status screen** (`digipack-display.service`, root, 2 s refresh).
@@ -470,7 +480,7 @@ xz -T0 -k digipack.img
   `downloads.raspberrypi.com/raspios_lite_armhf/images/raspios_lite_armhf-2026-10-06/`.
 - **What `build.sh` does:**
   - copies the base and grows root by 512 MiB
-  - chroot-installs direwolf and drops in `files/`
+  - chroot-installs direwolf, builds the patched `cp210x` (downloads its source) and drops in `files/`
   - enables and disables units, and edits `cmdline.txt`/`config.txt`
   - `fstrim`s, so the `.xz` compresses better
   - prints its checks and exits non-zero if any fail

@@ -3,5 +3,5 @@
 #   RX: watch `journalctl -u direwolf -f`; Dire Wolf prints "audio level = N(..)"
 #       for each received packet -- aim for roughly 30-60.
 #   TX: raise until the far end decodes you reliably, then back off a little.
-TX_LEVEL=50%
+TX_LEVEL=22%   # KT-8900 mic jack, Speaker 8/37: K1NOT-10 decoded 11 of 11 test frames (2026-12-13)
 RX_LEVEL=43%   # KT-8900 rear jack, volume near minimum: packets at ~50 (2026-11-17)
