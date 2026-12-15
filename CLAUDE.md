@@ -11,7 +11,60 @@ this radio and the DigiRig.
 
 ---
 
-## ▶ Where we left off (2026-12-13, 10:45 UTC): working TNC, USB drops unexplained
+## ▶ Where we left off (2026-12-15, 07:30 UTC): hub HAT in, no drops since, Winlink works
+
+**Since the Waveshare hub HAT went in, there have been 0 USB drops.** That covers about 85
+Winlink SABMs, 22 test frames, 22 digipeats, one Winlink session and 1.5 h of digipeating. Before
+the HAT, the pack also went 25 transmissions clean before failing, so this is a strong sign, not
+proof. **The cause of the drops is still unknown.**
+
+**2026-12-13 11:04, stuck PTT (before the HAT):** during a RadioMail Winlink attempt, USB dropped
+0.17 s into a transmission (`disabled by hub (EMI?)`, then `USB disconnect`) and PTT latched on.
+This is the failure that "Stuck PTT is still possible" (below) warned about. The radio's TOT is
+still the only backstop.
+
+**The hub HAT:** a Terminus `1a40:0101`, 4 ports, 480M. The DigiRig is on HAT port 3 and its
+CP2102N and CM108 still come up at full speed (12M). It fits with the screen.
+
+**Results, 2026-12-14/15 UTC:**
+
+| Test | Result |
+| --- | --- |
+| Wiggling the plugs, radio off (~45 s) | 0 drops |
+| 10 frames, pack still, full power | 10 of 10 decoded by K1NOT-10, 0 drops |
+| 10 frames, pack being moved | 10 of 10 decoded, 0 drops |
+| Digipeating run 1 (35 min, stopped by the user) | 65 heard, 8 repeated, 0 drops. Whip, then J-pole |
+| Frame with path `WIDE2-1`, on the J-pole | **repeated by K1RPN-10** |
+| **Winlink to W7MIR-12**, RadioMail, J-pole | **connected** ("Welcome to the MIRO Station 92 gateway!"), 0 drops |
+| W7AUX-10 (145.050), N7RDE-11 (144.930) | no reply to 11-17 SABMs each, nothing heard from them. Not the pack's fault as far as is known |
+| Digipeating run 2 (1 h, auto-off) | 229 heard, 14 repeated, 0 drops. Levels 33-50. **Antenna not recorded** |
+
+- **The antenna for most of this was the user's borrowed J-pole**, so **the whip-in-the-pack
+  case, which is what dropped before, is still barely tested** with the HAT.
+- **Wi-Fi fallback quirk:** if home Wi-Fi isn't seen at boot, the card raises the AP and stays
+  there until a reboot. Signal at the pack is about -78 dBm. Several boots on 12-14 came up in AP
+  mode, and others ended in power cuts (no shutdown marker in the journal).
+- **Amp:** the user tried a **Tokyo Hy-Power HL-35V** (rated 0.5-5 W in, 16-35 W out). Driving it
+  from the KT-8900 at 25 W is about 5x overdrive: use the radio's low power, and turn off the amp's
+  preamp. With the amp in line, RX clipped at level 199.
+- **RX level drifts with the knob:** it read 199 (clipping) until the user reset it to the paint
+  mark, then 54. Since then 33-50.
+- **Winlink gateways:** confirm a gateway does **Packet 1200** before trying it. W7ACS-7 is VARA
+  only. W7MIR-12 works from home. W7AUX-10 is packet on 145.050. W7AW-10 is on 439.850 (Packet and
+  VARA FM).
+- **RadioMail doesn't discover the TNC:** enter it by hand: host `<home-IP>` at home or
+  `192.168.73.1` on the AP, port 8001.
+- `tools/kiss-tx.py --path WIDE2-1` asks for digipeating.
+
+**Next:**
+1. A long digipeating run **on the whip, pack closed and worn**.
+2. Test the AP away from home (phones joining is still untested).
+3. Build and test a new image: `build.sh` includes the patched driver and the 22% TX level, but
+   **has not been run since**. the build host's disk was 100% full on 2026-12-13.
+4. Stop Dire Wolf from looping on repeated drops, and think about a PTT backstop besides the TOT.
+5. The cleanup list below.
+
+## 2026-12-13, 10:45 UTC: working TNC, USB drops unexplained
 
 **The pack works as a TNC end to end.** From aprs.fi on the user's phone (`K1NOT-4`): two beacons
 were heard and repeated by K1NOT-10, and a message to `WXBOT` was acked and answered over the air.
@@ -266,7 +319,7 @@ trust this file for anything measured.
 | Fusing | A fuse on the **main power line** and one on the **radio's lead**. Ratings unrecorded. |
 | RF suppression | **Chokes/ferrites on all USB lines and on the feedline.** |
 | Antenna | A **~28 in folding, flat "tactical" whip**, the foldable tape-style type (corrected 2026-12-12; first described as a 3-foot quarter-wave). Its make, model and bands are unrecorded. The **feedpoint is about 5 inches from the Pi** (corrected 2026-12-12; first recorded as 60 in). |
-| USB | **No external hub or HAT:** the DigiRig is plugged straight into the Pi. The `0424:2412` hub in lsusb is therefore **the DigiRig's own internal hub**, which joins its CP2102N and CM108. |
+| USB | Until 2026-12-14, **no external hub or HAT:** the DigiRig was plugged straight into the Pi. The `0424:2412` hub in lsusb is **the DigiRig's own internal hub**, which joins its CP2102N and CM108. **Since 2026-12-14, the Waveshare hub HAT** (`1a40:0101`) sits between them; see the top. |
 | TX power | **Full power** (25 W on VHF, roughly 3–3.3 A, maybe 4 A). |
 
 **What this changes:**
@@ -373,7 +426,8 @@ Everything is baked at build time, so **the card never needs internet**, to flas
 **Phone setup:**
 - **aprs.fi (iOS):** join the `digipack` Wi-Fi, and the TNC appears under KISS TNC discovery.
   aprs.fi 2.7.0 and later can also add a TCP TNC by hand.
-- **RadioMail:** Packet → KISS over TCP → host `192.168.73.1`, port `8001`.
+- **RadioMail:** Packet → KISS over TCP → host `192.168.73.1`, port `8001`, entered by hand (it
+  doesn't discover the TNC). At home the host is `<home-IP>`. It sets TXDELAY 30 over KISS.
 
 - **It's 32-bit because the board is a Zero W.**
   - The first build (2026-11-14) used the arm64 Lite base. On the Zero W v1.1 the green LED
