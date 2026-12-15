@@ -631,6 +631,6 @@ xz -T0 -k digipack.img
 - the build host and file server docs
 - the source of the 13 `authorized_keys` baked into the image
 - the home station (K1NOT-10) that hears digipack's test packets. To check that a packet
-  reached APRS-IS, use the `aprs` skill or aprs.fi for `K1NOT`.
+  reached APRS-IS, check aprs.fi (raw packets) for `K1NOT`.
 - **The original build plan** is a vault note. Its §4 cable table is the KT-8900D one, which is
   wrong for this radio.
