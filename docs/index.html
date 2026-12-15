@@ -254,18 +254,8 @@ sudo raspi-config nonint do_overlayfs 0 &amp;&amp; sudo reboot</pre>
   </div>
 </section>
 
-<section id="lessons">
-  <div class="wrap split">
-    <div class="prose">
-      <h2>What we learned the hard way</h2>
-      <ul>
-        <li><strong>An arm64 image can't boot a Zero W.</strong> The green LED just blinks 8 times.</li>
-        <li><strong>Debian's armhf Dire Wolf crashes on ARMv6.</strong> Its build probes the build machine for NEON and bakes it in.</li>
-        <li><strong>Linux keys the radio whenever the serial port opens.</strong> The kernel raises RTS on open, and RTS is PTT. A small <code>cp210x</code> patch starts the port at B0 so RTS stays low.</li>
-        <li><strong>A USB drop in the middle of a transmission leaves PTT stuck on.</strong> Set the radio's time-out timer short.</li>
-        <li><strong>Tell iOS there's no gateway</strong> and it keeps cellular for the internet while using the pack's Wi-Fi for the TNC.</li>
-      </ul>
-    </div>
+<section id="claude">
+  <div class="wrap">
     <div class="prose">
       <h2>Built with Claude</h2>
       <p>K1NOT built digipack with Claude, Anthropic's AI model, working through Claude Code. K1NOT did everything physical, from soldering and building the pack to holding the radio, and gave the go for every transmission.</p>

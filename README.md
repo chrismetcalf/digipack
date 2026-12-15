@@ -5,6 +5,8 @@ and a [DigiRig](https://digirig.net/) turn a QYT KT-8900 mobile radio, carried i
 pack, into a 1200-baud APRS and Winlink station. Phone apps such as aprs.fi and
 RadioMail connect to it over Wi-Fi.
 
+**Website: https://chrismetcalf.github.io/digipack/**
+
 This repo builds the SD-card image the Pi runs. It also holds the patches, tools
 and debugging notes from getting it to work.
 
