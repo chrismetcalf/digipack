@@ -1,0 +1,7 @@
+[Unit]
+Description=digipack: leave the AP for home Wi-Fi when it is in range
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/digipack-wifi-check

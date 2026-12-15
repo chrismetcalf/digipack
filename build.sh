@@ -76,7 +76,7 @@ cp "$dwdeb" "$R/tmp/"
 chroot "$R" env DEBIAN_FRONTEND=noninteractive LC_ALL=C DWDEB="/tmp/$(basename "$dwdeb")" bash -euc '
   apt-get -qq update
   apt-get -qq install -y --no-install-recommends "$DWDEB" \
-      python3-spidev python3-libgpiod python3-pil fonts-dejavu-core >/dev/null
+      python3-spidev python3-libgpiod python3-pil fonts-dejavu-core overlayroot >/dev/null
   apt-mark hold direwolf >/dev/null          # never "upgrade" back to the NEON build
   rm -f "$DWDEB"
   apt-get -qq clean
@@ -103,8 +103,21 @@ install -Dm644 "$F/digipack-rfkill.service"  "$R/etc/systemd/system/digipack-rfk
 install -Dm755 "$F/digipack-digi"            "$R/usr/local/sbin/digipack-digi"
 install -Dm755 "$F/digipack-display"         "$R/usr/local/sbin/digipack-display"
 install -Dm644 "$F/digipack-display.service" "$R/etc/systemd/system/digipack-display.service"
+install -Dm755 "$F/digipack-wifi-check"         "$R/usr/local/sbin/digipack-wifi-check"
+install -Dm644 "$F/digipack-wifi-check.service" "$R/etc/systemd/system/digipack-wifi-check.service"
+install -Dm644 "$F/digipack-wifi-check.timer"   "$R/etc/systemd/system/digipack-wifi-check.timer"
 install -Dm644 "$F/kiss-tnc.service"         "$R/etc/avahi/services/kiss-tnc.service"
 install -Dm600 "$F/digipack.nmconnection"    "$R/etc/NetworkManager/system-connections/digipack.nmconnection"
+if [ -n "${AP_PSK:-}" ]; then      # a different AP password: sudo AP_PSK=... ./build.sh ...
+  { [ ${#AP_PSK} -ge 8 ] && [ ${#AP_PSK} -le 63 ]; } || { echo "AP_PSK must be 8-63 characters" >&2; exit 1; }
+  python3 - "$R/etc/NetworkManager/system-connections/digipack.nmconnection" <<'PSK'
+import os, re, sys
+p = sys.argv[1]; s = open(p).read()
+s = re.sub(r"(?m)^psk=.*$", lambda m: "psk=" + os.environ["AP_PSK"].replace("\\", "\\\\"), s, count=1)
+open(p, "w").write(s)
+PSK
+fi
+install -Dm755 "$F/digipack-wifi"            "$R/usr/local/sbin/digipack-wifi"
 [ -z "$homewifi" ] || install -m600 -o 0 -g 0 "$homewifi" "$R/etc/NetworkManager/system-connections/digipack-home.nmconnection"
 install -Dm644 "$F/no-gateway.conf"          "$R/etc/NetworkManager/dnsmasq-shared.d/no-gateway.conf"
 install -Dm644 "$F/brcmfmac-digipack.conf"   "$R/etc/modprobe.d/brcmfmac-digipack.conf"
@@ -136,7 +149,7 @@ chroot "$R" bash -euc '
   usermod -s /bin/bash pi
   passwd -l pi >/dev/null
   install -d -m700 -o pi -g pi /home/pi/.ssh
-  systemctl enable  ssh direwolf digipack-rfkill digipack-display avahi-daemon NetworkManager >/dev/null 2>&1
+  systemctl enable  ssh direwolf digipack-rfkill digipack-display digipack-wifi-check.timer avahi-daemon NetworkManager >/dev/null 2>&1
   systemctl disable userconfig rpi-eeprom-update hciuart bluetooth \
                     apt-daily.timer apt-daily-upgrade.timer man-db.timer e2scrub_reap \
                     >/dev/null 2>&1 || true
@@ -181,6 +194,9 @@ ck "cloud-init disabled"               "[ -e $R/etc/cloud/cloud-init.disabled ]"
 ck "AP profile 600 root"               "[ \"\$(stat -c %a:%U $R/etc/NetworkManager/system-connections/digipack.nmconnection)\" = 600:root ]"
 ck "avahi kiss-tnc service is XML"     "python3 -c 'import xml.dom.minidom,sys; xml.dom.minidom.parse(sys.argv[1])' $R/etc/avahi/services/kiss-tnc.service"
 ck "wrapper + digi switch parse"       "bash -n $R/usr/local/sbin/digipack-direwolf && bash -n $R/usr/local/sbin/digipack-digi"
+ck "direwolf backoff keeps its history" "grep -q '^RuntimeDirectoryPreserve=yes' $R/etc/systemd/system/direwolf.service"
+ck "wifi check parses, timer enabled"  "bash -n $R/usr/local/sbin/digipack-wifi-check && bash -n $R/usr/local/sbin/digipack-wifi && [ -L $R/etc/systemd/system/timers.target.wants/digipack-wifi-check.timer ]"
+ck "overlayroot installed (not enabled)" "chroot $R dpkg-query -W overlayroot >/dev/null 2>&1 && ! grep -q overlayroot= $B/cmdline.txt"
 ck "direwolf user in audio+dialout"    "chroot $R id -nG direwolf | grep -qw audio && chroot $R id -nG direwolf | grep -qw dialout"
 ck "pi shell bash, password locked"    "grep -q '^pi:.*:/bin/bash\$' $R/etc/passwd && grep -q '^pi:!' $R/etc/shadow"
 ck "authorized_keys ($(wc -l < "$R/home/pi/.ssh/authorized_keys") keys) 600 pi" "[ \"\$(stat -c %a:%u $R/home/pi/.ssh/authorized_keys)\" = 600:1000 ]"

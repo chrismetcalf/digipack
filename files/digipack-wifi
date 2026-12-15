@@ -1,0 +1,131 @@
+#!/bin/bash
+# /usr/local/sbin/digipack-wifi -- manage digipack's Wi-Fi: the AP's password, and the networks
+# it joins instead of raising the AP.
+#
+#   sudo digipack-wifi list                       networks it knows (no passwords shown)
+#   sudo digipack-wifi add SSID [--open] [--priority N]
+#                                                 join SSID when it's in range; prompts for the password
+#   sudo digipack-wifi remove SSID                forget a network added here
+#   sudo digipack-wifi ap-password                change the AP's password; prompts
+#
+# Passwords are prompted for (no echo), which keeps them out of shell history and
+# `ps`. Set DIGIPACK_WIFI_PSK to pass one non-interactively. WPA2 passwords are 8-63
+# printable ASCII characters.
+#
+# Joined networks outrank the AP (priority 200 by default vs the AP's 100), so at boot
+# the card joins one if it's in range, and digipack-wifi-check moves it off the AP when
+# one comes into range later. A network with internet gives the card a default route.
+#
+# Every change survives a reboot with read-only root (overlayroot): the profile is
+# written to the real root underneath as well as the running one.
+set -euo pipefail
+ap=digipack
+prefix=wifi-                      # profiles added here are named wifi-<SSID>
+die() { echo "digipack-wifi: $*" >&2; exit 1; }
+usage() { sed -n '4,9s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+
+[ "$(id -u)" -eq 0 ] || die "run with sudo"
+
+ask_psk() {      # ask_psk PROMPT -> $psk, checked
+  if [ -n "${DIGIPACK_WIFI_PSK:-}" ]; then
+    psk=$DIGIPACK_WIFI_PSK
+  else
+    read -rsp "$1: " psk; echo
+    read -rsp "Again: " again; echo
+    [ "$psk" = "$again" ] || die "they don't match; nothing changed"
+  fi
+  [ ${#psk} -ge 8 ] && [ ${#psk} -le 63 ] || die "a WPA2 password is 8-63 characters, this is ${#psk}; nothing changed"
+  local LC_ALL=C
+  [[ $psk =~ ^[\ -~]+$ ]] || die "use printable ASCII only; nothing changed"
+  [[ $psk == [[:space:]]* || $psk == *[[:space:]] ]] && die "no leading or trailing spaces; nothing changed"
+  return 0
+}
+
+overlay() { [ "$(findmnt -no FSTYPE /)" = overlay ] && command -v overlayroot-chroot >/dev/null; }
+
+persist() {      # persist FILE: make the real root under overlayroot match the running one
+  local f=$1
+  [ -n "$f" ] || die "BUG: no profile file to save; changed for now only, it reverts at the next reboot"
+  overlay || return 0
+  if [ -e "$f" ]; then
+    overlayroot-chroot install -D -m600 -o root -g root /dev/stdin "$f" < "$f" >/dev/null 2>&1
+  else
+    overlayroot-chroot rm -f "$f" >/dev/null 2>&1
+  fi || die "changed for now, but could NOT save it under read-only root: it reverts at the next reboot"
+  echo "saved to the read-only root too"
+}
+
+file_of() {      # the profile's keyfile; looked up by UUID, which has no ':' to escape
+  local uuid; uuid=$(nmcli -g connection.uuid connection show "$1")
+  nmcli -t -f UUID,FILENAME connection show | sed -n "s|^$uuid:||p"
+}
+exists()  { nmcli -t -f NAME connection show | grep -qxF "$1"; }
+on_ap()   { [ "$(nmcli -g GENERAL.CONNECTION device show wlan0 2>/dev/null)" = "$ap" ]; }
+
+cmd=${1:-}; shift || true
+case "$cmd" in
+  list)
+    printf '%-28s %-24s %-8s %s\n' PROFILE SSID PRIORITY MODE
+    nmcli -t -f NAME,TYPE connection show | while IFS=: read -r name type; do
+      [ "$type" = 802-11-wireless ] || continue
+      printf '%-28s %-24s %-8s %s\n' "$name" \
+        "$(nmcli -g 802-11-wireless.ssid connection show "$name")" \
+        "$(nmcli -g connection.autoconnect-priority connection show "$name")" \
+        "$(nmcli -g 802-11-wireless.mode connection show "$name")"
+    done
+    echo "now: $(nmcli -g GENERAL.CONNECTION device show wlan0 2>/dev/null || echo none)"
+    ;;
+
+  add)
+    ssid=${1:-}; [ -n "$ssid" ] || usage; shift
+    open=no; prio=200
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --open) open=yes ;;
+        --priority) prio=${2:-}; shift ;;
+        *) usage ;;
+      esac
+      shift
+    done
+    [[ $prio =~ ^[0-9]+$ ]] && [ "$prio" -gt 100 ] || die "--priority must be a number above the AP's 100"
+    [ ${#ssid} -le 32 ] || die "an SSID is at most 32 bytes"
+    [ "$ssid" != "$ap" ] || die "'$ap' is the card's own AP"
+    name=$prefix$ssid
+    exists "$name" && die "'$ssid' is already added (profile $name); remove it first to change it"
+    sec=()
+    if [ "$open" = no ]; then
+      ask_psk "Password for $ssid"
+      sec=(wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk")
+    fi
+    nmcli connection add type wifi ifname wlan0 con-name "$name" ssid "$ssid" \
+      wifi.mode infrastructure connection.autoconnect yes connection.autoconnect-priority "$prio" \
+      ipv6.method disabled "${sec[@]}" >/dev/null
+    persist "$(file_of "$name")"
+    echo "added '$ssid' (profile $name, priority $prio)"
+    on_ap && echo "on the AP now: digipack-wifi-check will switch to it within 5 min if it's in range"
+    ;;
+
+  remove)
+    ssid=${1:-}; [ -n "$ssid" ] || usage
+    name=$prefix$ssid
+    exists "$name" || die "no network '$ssid' added here (profiles: $(nmcli -t -f NAME connection show | grep "^$prefix" | tr '\n' ' '))"
+    f=$(file_of "$name")
+    nmcli connection delete "$name" >/dev/null
+    persist "$f"
+    echo "removed '$ssid'"
+    ;;
+
+  ap-password)
+    exists "$ap" || die "no '$ap' connection profile"
+    ask_psk "New AP password"
+    nmcli connection modify "$ap" wifi-sec.psk "$psk"
+    persist "$(file_of "$ap")"
+    if on_ap; then
+      echo "restarting the AP: joined phones drop off and must rejoin with the new password"
+      nmcli connection up "$ap" >/dev/null
+    fi
+    echo "AP password changed"
+    ;;
+
+  *) usage ;;
+esac

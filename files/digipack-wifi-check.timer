@@ -1,0 +1,9 @@
+[Unit]
+Description=digipack: look for home Wi-Fi every 5 min while on the AP
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

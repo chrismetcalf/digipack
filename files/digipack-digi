@@ -14,5 +14,6 @@ case "$want" in
   off) rm -f "$flag" ;;
   *) echo "usage: digipack-digi on|off|toggle|status" >&2; exit 2 ;;
 esac
+rm -f /run/direwolf/starts /run/direwolf/starts.runs   # a wanted restart: reset digipack-direwolf's backoff
 systemctl restart direwolf
 echo "digipeating $(state)"

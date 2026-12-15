@@ -1,0 +1,66 @@
+#!/bin/bash
+# /usr/local/sbin/digipack-wifi-check -- leave the AP for a known network when one comes into range.
+# Run every 5 min by digipack-wifi-check.timer, as root.
+#
+# NetworkManager only picks between the joined-network profiles (the home profile
+# and anything `digipack-wifi add` made, priority 200) and the AP (100) when it
+# autoconnects. Once the AP is up it stays up, so a boot that missed home Wi-Fi
+# (weak signal at the pack, about -78 dBm) stayed on the AP until a reboot. This
+# looks for the known networks and switches to the best one in range.
+#
+# It never touches the AP while a phone is joined to it. With no known networks
+# (an image built without the home profile, nothing added) it does nothing.
+set -euo pipefail
+ap=digipack
+dev=wlan0
+log() { echo "digipack-wifi-check: $*"; }
+
+active=$(nmcli -g GENERAL.CONNECTION device show "$dev" 2>/dev/null || true)
+[ "$active" = "$ap" ] || exit 0                       # on a network already (or Wi-Fi is off)
+
+# Known networks: Wi-Fi client profiles that autoconnect, best priority first. "<prio> <name>".
+known=$(nmcli -t -f NAME,TYPE connection show | sed -n 's/:802-11-wireless$//p' | while read -r name; do
+  [ "$(nmcli -g 802-11-wireless.mode,connection.autoconnect connection show "$name" | tr '\n' ' ')" = "infrastructure yes " ] || continue
+  echo "$(nmcli -g connection.autoconnect-priority connection show "$name") $name"
+done | sort -rn)
+[ -n "$known" ] || exit 0
+
+clients=$(iw dev "$dev" station dump | grep -c '^Station ' || true)
+[ "$clients" -eq 0 ] || exit 0                        # a phone is using the AP: leave it alone
+
+# The known networks whose SSID is in a scan (one SSID per line), best first.
+in_range() {
+  while read -r _ name; do
+    grep -qxF "$(nmcli -g 802-11-wireless.ssid connection show "$name")" <<<"$1" && echo "$name"
+  done <<<"$known"
+  return 0
+}
+
+# A scan from AP mode, if the driver allows it, costs the AP nothing.
+if scan=$(timeout 20 iw dev "$dev" scan ap-force 2>/dev/null | sed -n 's/^[[:space:]]*SSID: //p'); then
+  found=$(in_range "$scan")
+  [ -n "$found" ] || exit 0                           # nothing known in range: stay on the AP
+  log "known network in range (AP-mode scan); switching"
+else
+  # It doesn't: drop the AP for a station-mode scan (about 10-15 s off air).
+  log "AP-mode scan not supported; taking the AP down to scan"
+  nmcli connection down "$ap" >/dev/null || true
+  nmcli device wifi rescan ifname "$dev" >/dev/null 2>&1 || true
+  sleep 8
+  found=$(in_range "$(nmcli -t -f SSID device wifi list ifname "$dev" --rescan no | sed 's/\\:/:/g')")
+  if [ -z "$found" ]; then
+    log "no known network in range; AP back up"
+    nmcli connection up "$ap" >/dev/null
+    exit 0
+  fi
+fi
+
+while read -r name; do
+  if nmcli --wait 45 connection up "$name" >/dev/null 2>&1; then
+    log "joined $name"
+    exit 0
+  fi
+  log "could not join $name"
+done <<<"$found"
+log "AP back up"
+nmcli connection up "$ap" >/dev/null

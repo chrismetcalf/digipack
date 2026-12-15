@@ -2,6 +2,12 @@
 # /usr/local/sbin/digipack-direwolf -- find the DigiRig, set its mixer, run Dire Wolf.
 # Run by direwolf.service as the direwolf user. Exits non-zero (and systemd
 # retries every 5 s) while the DigiRig is not plugged in.
+#
+# Backoff: if Dire Wolf keeps dying soon after starting (the DigiRig dropping
+# off USB, say), each start waits longer before running it again: 3 short runs
+# in 10 minutes means a 60 s wait, doubling up to 10 minutes. With the stock
+# cp210x driver every start keys the radio, so a fast loop is a string of
+# transmissions. digipack-digi clears the history, since its restarts are wanted.
 set -euo pipefail
 
 TX_LEVEL=22%   # CM108 "Speaker" = audio into the radio's mic
@@ -10,8 +16,13 @@ RX_LEVEL=43%   # CM108 "Mic" capture = audio from the radio's speaker
 [ -r /etc/default/digipack ] && . /etc/default/digipack
 
 tmpl=/etc/digipack/direwolf.conf.in
-conf=${RUNTIME_DIRECTORY:-/run/direwolf}/direwolf.conf
+rundir=${RUNTIME_DIRECTORY:-/run/direwolf}   # kept across restarts (RuntimeDirectoryPreserve)
+conf=$rundir/direwolf.conf
+starts=$rundir/starts    # one line per start that found the DigiRig: "<epoch> <previous run's seconds>"
+SHORT_RUN=120            # a run shorter than this counts against the backoff
+WINDOW=600               # ... if it ended within this many seconds
 
+find_digirig() {
 card=
 for f in /proc/asound/card*/usbid; do
   [ -r "$f" ] || continue
@@ -26,6 +37,28 @@ for p in /dev/serial/by-id/usb-Silicon_Labs_CP210*; do
   [ -e "$p" ] && { ptt=$(readlink -f "$p"); break; }
 done
 [ -n "$ptt" ] || { echo "digipack: no DigiRig PTT serial chip (CP210x) -- is the DigiRig plugged in?" >&2; exit 1; }
+}
+find_digirig
+
+# How many recent runs were short? The previous start's run lasted until now.
+now=$(date +%s)
+short=0
+if [ -s "$starts" ]; then
+  last=$(tail -n1 "$starts" | cut -d' ' -f1)
+  printf '%s %s\n' "$last" "$((now - last))" >> "$starts.runs"
+  short=$(awk -v w=$((now - WINDOW)) -v s=$SHORT_RUN '$1 > w && $2 < s' "$starts.runs" | wc -l)
+fi
+if [ "$short" -ge 3 ]; then
+  wait=$((60 << (short - 3 > 4 ? 4 : short - 3)))
+  [ "$wait" -le 600 ] || wait=600
+  echo "digipack: Dire Wolf has died $short times in $((WINDOW / 60)) min, each within $SHORT_RUN s; waiting $wait s before starting it again" >&2
+  sleep "$wait"
+  find_digirig            # it may have gone while we waited
+  now=$(date +%s)
+fi
+echo "$now" >> "$starts"
+tail -n 20 "$starts" > "$starts.tmp" && mv "$starts.tmp" "$starts"
+[ ! -e "$starts.runs" ] || { tail -n 20 "$starts.runs" > "$starts.tmp" && mv "$starts.tmp" "$starts.runs"; }
 
 # Mixer. "Mic playback" is the CM108's RX-to-TX monitor loop: left on, it
 # feeds received audio straight back out to the radio, so it is always muted.

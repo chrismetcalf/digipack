@@ -43,7 +43,8 @@ CP2102N and CM108 still come up at full speed (12M). It fits with the screen.
   case, which is what dropped before, is still barely tested** with the HAT.
 - **Wi-Fi fallback quirk:** if home Wi-Fi isn't seen at boot, the card raises the AP and stays
   there until a reboot. Signal at the pack is about -78 dBm. Several boots on 12-14 came up in AP
-  mode, and others ended in power cuts (no shutdown marker in the journal).
+  mode, and others ended in power cuts (no shutdown marker in the journal). **Fixed 2026-12-15 by
+  `digipack-wifi-check`** (see Wi-Fi under Image design); the AP-mode path isn't tested yet.
 - **Amp:** the user tried a **Tokyo Hy-Power HL-35V** (rated 0.5-5 W in, 16-35 W out). Driving it
   from the KT-8900 at 25 W is about 5x overdrive: use the radio's low power, and turn off the amp's
   preamp. With the amp in line, RX clipped at level 199.
@@ -61,8 +62,16 @@ CP2102N and CM108 still come up at full speed (12M). It fits with the screen.
 2. Test the AP away from home (phones joining is still untested).
 3. Build and test a new image: `build.sh` includes the patched driver and the 22% TX level, but
    **has not been run since**. the build host's disk was 100% full on 2026-12-13.
-4. Stop Dire Wolf from looping on repeated drops, and think about a PTT backstop besides the TOT.
-5. The cleanup list below.
+4. A PTT backstop besides the radio's TOT (a hardware timer on the PTT line). Check the TOT is
+   set short (30-60 s).
+5. Test `digipack-wifi-check` from the AP: boot away from home Wi-Fi, then bring it in range.
+6. The cleanup list below.
+
+**Done 2026-12-15:**
+- **Dire Wolf backs off when it keeps dying** (see "The DigiRig is found at every start").
+  Tested on the card: the third quick restart waited 60 s.
+- **Root is read-only** on the card (overlayroot). See "Changing the card" below.
+- **`digipack-wifi-check`** leaves the AP for home Wi-Fi when it comes into range.
 
 ## 2026-12-13, 10:45 UTC: working TNC, USB drops unexplained
 
@@ -227,7 +236,7 @@ each rebooted the Pi, with the TX lead unplugged.
 | | |
 | --- | --- |
 | At home (now) | `ssh pi@<home-IP>` on the `digipack-home` NM profile (priority 200). Keys only. **No `~/.ssh/config` alias.** |
-| In the field | its own AP: SSID **`digipack`**, PSK **`12345678`**, `ssh pi@192.168.73.1` or `pi@digipack.local` |
+| In the field | its own AP: SSID **`digipack`**, PSK set by the user (not recorded here), `ssh pi@192.168.73.1` or `pi@digipack.local` |
 | sudo | NOPASSWD. `pi` password locked; login shell bash |
 | Clock | UTC; no RTC |
 
@@ -418,7 +427,7 @@ Everything is baked at build time, so **the card never needs internet**, to flas
 | | |
 | --- | --- |
 | Hostname | `digipack` (`digipack.local` over mDNS) |
-| AP | SSID `digipack`, PSK `12345678`, ch 6, 2.4 GHz, WPA2; **192.168.73.1/24**, DHCP via NM `shared` |
+| AP | SSID `digipack`, PSK `12345678` in images (the card's was changed by the user), ch 6, 2.4 GHz, WPA2; **192.168.73.1/24**, DHCP via NM `shared` |
 | TNC | Dire Wolf 1.7 (rebuilt for ARMv6), **KISS TCP :8001**, AGW :8000, 1200 baud, `MYCALL K1NOT` |
 | Discovery | avahi advertises `_kiss-tnc._tcp` port 8001 as "Dire Wolf on digipack" |
 | Login | `pi`, **keys only**: the keys repo's 13 authorized_keys (from `the infra repo/the keys repo`); NOPASSWD sudo; password locked |
@@ -483,6 +492,12 @@ Everything is baked at build time, so **the card never needs internet**, to flas
     mixer and execs Dire Wolf.
   - No DigiRig means exit 1 with a message. `Restart=always` every 5 s with
     `StartLimitIntervalSec=0`, so plugging the DigiRig in after boot just works.
+  - **Backoff (2026-12-15):** a run shorter than 120 s that ended in the last 10 min counts as
+    short. From 3 short runs, each start waits 60 s, doubling to a 10 min cap, before running
+    Dire Wolf. The history is `/run/direwolf/starts{,.runs}` (`RuntimeDirectoryPreserve=yes`
+    keeps it across restarts). `digipack-digi` deletes it, since its restarts are wanted. So does
+    a reboot. **Restarting by hand with `systemctl restart direwolf` counts**, so three of those
+    in a row trigger the wait.
   - Our `/etc/systemd/system/direwolf.service` overrides Debian's unit in `/usr/lib`.
 - **The mixer is set on every start:**
   - `Speaker` = TX level and `Mic` capture = RX level, both from `/etc/default/digipack`.
@@ -501,11 +516,33 @@ Everything is baked at build time, so **the card never needs internet**, to flas
     see above
   - cloud-init, the userconfig wizard, Bluetooth (`dtoverlay=disable-bt`), onboard audio, the
     apt/man-db timers and rpi-eeprom-update are all disabled
-  - **root is still read-write.** `sudo raspi-config nonint do_overlayfs 0` plus a reboot on
-    the running card would make it power-cut-proof.
+  - **Root is read-only on the card since 2026-12-15:** `overlayroot` is installed and
+    `overlayroot=tmpfs` is in `cmdline.txt` (`raspi-config nonint do_overlayfs 0`), so a power
+    cut can't corrupt it. Everything written to `/` goes to RAM and **is gone after a reboot**,
+    including the persistent debug journal. Images ship `overlayroot` installed but **not
+    enabled**: Pi OS's first boot writes SSH host keys and the like, which would be lost.
+    Enable it after the first boot.
+  - **Changing the card:** `sudo raspi-config nonint do_overlayfs 1`, reboot, make the change,
+    then `sudo raspi-config nonint do_overlayfs 0` and reboot again. `findmnt /` shows
+    `overlayroot` while it's on.
 - **Wi-Fi:**
   - `cfg80211.ieee80211_regdom=US` in cmdline
   - `digipack-rfkill.service` unblocks Wi-Fi before NM
+  - **`digipack-wifi`** (2026-12-15): `list`, `add SSID [--open] [--priority N]`,
+    `remove SSID`, `ap-password`. Passwords are prompted for (or `DIGIPACK_WIFI_PSK`), 8-63
+    printable ASCII. Added profiles are named `wifi-<SSID>`, priority 200 by default (it must be
+    above the AP's 100). **Every change is also written to the real root with
+    `overlayroot-chroot`** when root is read-only, so it survives a reboot. `ap-password`
+    restarts the AP if it's up. The card's AP password was changed on 2026-12-15. **Don't write it into
+    the repo**: the user asked for it to stay out of the docs. Builds take `AP_PSK=...` to override the profile in `files/`.
+  - **`digipack-wifi-check`** (timer: 3 min after boot, then every 5 min). It does nothing
+    unless the card is on the AP, a known network exists (any autoconnecting client profile:
+    `digipack-home` or one `digipack-wifi add` made) and **no phone is joined
+    to the AP**. Then it scans for their SSIDs (read from the NM profiles) with
+    `iw scan ap-force`, and if the driver refuses that, it takes the AP down for a ~10 s
+    station-mode scan. It tries the ones in range, best priority first, and if none joins it
+    brings the AP back.
+    So in the field with no phone joined, the AP may drop for ~10 s every 5 min.
   - AP `powersave=2` (off) and `pmf=1` (disabled), to keep the brcmfmac AP on plain WPA2-PSK
   - `/etc/modprobe.d/brcmfmac-digipack.conf` sets `brcmfmac.feature_disable=0x182000` (FWAUTH
     bit 20 + SAE bit 19 + FWSUP bit 13, from `rpi-6.18.y` `brcmfmac/feature.h`). It's a fix

@@ -9,6 +9,8 @@ User=direwolf
 Group=direwolf
 SupplementaryGroups=audio dialout plugdev
 RuntimeDirectory=direwolf
+# Keep /run/direwolf/starts across restarts: digipack-direwolf backs off on it.
+RuntimeDirectoryPreserve=yes
 ExecStart=/usr/local/sbin/digipack-direwolf
 Restart=always
 RestartSec=5
