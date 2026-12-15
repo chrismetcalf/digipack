@@ -5,6 +5,7 @@
 # /run/direwolf/direwolf.conf with these placeholders filled in:
 #   @CARD@  ALSA card number of the DigiRig's CM108 sound chip (USB 0d8c:*)
 #   @PTT@   tty of the DigiRig's CP210x serial chip, whose RTS line keys the radio
+#   @CALL@  CALLSIGN from /etc/default/digipack (N0CALL until you set yours)
 # That is what lets the DigiRig enumerate as any card / any ttyUSB and still work.
 #
 # Edit here, then: sudo systemctl restart direwolf
@@ -14,7 +15,7 @@ ARATE 48000
 ACHANNELS 1
 
 CHANNEL 0
-MYCALL K1NOT
+MYCALL @CALL@
 MODEM 1200
 PTT @PTT@ RTS
 

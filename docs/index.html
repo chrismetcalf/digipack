@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>digipack: a packet TNC for a radio in a backpack</title>
+<meta name="description" content="A Raspberry Pi Zero W and a DigiRig turn a QYT KT-8900 in a pack into a 1200-baud APRS and Winlink station that phone apps reach over Wi-Fi.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --panel: #dfe5dd;      /* radio front-panel grey-green */
+    --panel-2: #ccd5cb;
+    --ink: #1d2721;        /* deep green-black */
+    --ink-2: #4a5a50;
+    --amber: #e9a23b;      /* the KT-8900's LCD backlight */
+    --teal: #2c6b6f;
+    --rule: #9aa89d;
+    --measure: 68ch;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--panel); color: var(--ink);
+    font: 400 1.0625rem/1.6 "Archivo", system-ui, sans-serif;
+    font-stretch: 100%;
+  }
+  a { color: var(--teal); text-underline-offset: .18em; }
+  a:focus-visible, button:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; border-radius: 2px; }
+  code, pre, .mono { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .9em; }
+  .wrap { max-width: 72rem; margin: 0 auto; padding: 0 1.5rem; }
+  .prose { max-width: var(--measure); }
+
+  /* ---- hero ---- */
+  header.hero { padding: 4.5rem 0 3rem; }
+  .hero h1 {
+    margin: 0; font-weight: 800; font-stretch: 125%; letter-spacing: -.02em;
+    font-size: clamp(3rem, 9vw, 7.5rem); line-height: .9;
+  }
+  .hero .lede { font-size: clamp(1.15rem, 2vw, 1.4rem); line-height: 1.45; max-width: 34em; margin: 1.5rem 0 0; color: var(--ink-2); }
+
+  /* the packet path: the one moving thing on the page */
+  .path { margin: 3rem 0 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; position: relative; }
+  .node { position: relative; padding: 1.1rem .9rem 1rem; border-top: 3px solid var(--rule); transition: border-color .25s, background-color .25s; }
+  .node b { display: block; font-stretch: 75%; font-weight: 700; font-size: 1.15rem; line-height: 1.2; }
+  .node span { display: block; color: var(--ink-2); font-size: .9rem; line-height: 1.35; margin-top: .25rem; }
+  .node.lit { border-top-color: var(--amber); background: var(--panel-2); }
+  .lcd {
+    margin: 1.25rem 0 0; background: #23302a; color: var(--amber); border-radius: 6px;
+    padding: .9rem 1.1rem; min-height: 4.6em; overflow-x: auto; white-space: pre; line-height: 1.55;
+  }
+  .lcd .dim { color: #8fa596; }
+  .replay { margin-top: .75rem; font: 600 .95rem "Archivo", sans-serif; background: none; border: 1.5px solid var(--ink); color: var(--ink); border-radius: 999px; padding: .4rem 1rem; cursor: pointer; }
+  .replay:hover { background: var(--ink); color: var(--panel); }
+
+  /* ---- sections ---- */
+  section { padding: 3.5rem 0; border-top: 1px solid var(--rule); }
+  h2 { font-stretch: 75%; font-weight: 800; font-size: clamp(2rem, 4.5vw, 3rem); line-height: 1; margin: 0 0 1.25rem; letter-spacing: -.01em; }
+  h3 { font-stretch: 87%; font-weight: 700; font-size: 1.3rem; margin: 2rem 0 .5rem; }
+  p { margin: 0 0 1rem; }
+  ul { padding-left: 1.2rem; margin: 0 0 1rem; }
+  li { margin: .25rem 0; }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 3rem; align-items: start; }
+
+  table { border-collapse: collapse; width: 100%; font-size: .97rem; }
+  th, td { text-align: left; padding: .55rem .75rem .55rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-stretch: 87%; font-weight: 700; color: var(--ink-2); }
+
+  /* wiring: wire colours are the information */
+  .wires td:first-child { white-space: nowrap; }
+  .wire { display: inline-block; width: 3.2rem; height: .7rem; border-radius: 999px; vertical-align: middle; margin-right: .6rem; border: 1px solid rgba(0,0,0,.25); }
+  .w-gw { background: repeating-linear-gradient(90deg, #2f8a4a 0 10px, #f4f4f0 10px 18px); }
+  .w-b  { background: #2c5fb3; }
+  .w-bw { background: repeating-linear-gradient(90deg, #2c5fb3 0 10px, #f4f4f0 10px 18px); }
+  .w-g  { background: #2f8a4a; }
+  .w-brw { background: repeating-linear-gradient(90deg, #7a4a24 0 10px, #f4f4f0 10px 18px); }
+  .warn { color: #8a3b12; font-weight: 600; }
+
+  pre { background: #23302a; color: #e8efe9; padding: 1rem 1.1rem; border-radius: 6px; overflow-x: auto; line-height: 1.5; }
+  pre .c { color: #8fa596; }
+  .steps { counter-reset: s; list-style: none; padding: 0; }
+  .steps > li { counter-increment: s; position: relative; padding-left: 2.6rem; margin: 0 0 1.25rem; }
+  .steps > li::before { content: counter(s); position: absolute; left: 0; top: -.1rem; font-stretch: 75%; font-weight: 800; font-size: 1.6rem; color: var(--teal); }
+
+  .mermaid { background: var(--panel-2); border-radius: 6px; padding: 1rem; overflow-x: auto; }
+  .mermaid svg { min-width: 720px; height: auto; }
+  .callout { border-left: 4px solid var(--amber); padding: .2rem 0 .2rem 1rem; margin: 1.5rem 0; }
+
+  footer { padding: 2.5rem 0 4rem; border-top: 1px solid var(--rule); color: var(--ink-2); font-size: .95rem; }
+
+  @media (max-width: 760px) {
+    .split { grid-template-columns: 1fr; gap: 1.5rem; }
+    .path { grid-template-columns: 1fr; }
+    .node { border-top: 0; border-left: 3px solid var(--rule); padding: .6rem 0 .6rem 1rem; }
+    .node.lit { border-left-color: var(--amber); }
+    table { font-size: .92rem; }
+  }
+  @media (prefers-reduced-motion: reduce) { .node { transition: none; } }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <h1>digipack</h1>
+    <p class="lede">A packet modem for a radio you carry on your back. A Raspberry Pi Zero W and a DigiRig turn a QYT KT-8900 in a pack into a 1200-baud APRS and Winlink station. Your phone connects to it over Wi-Fi.</p>
+
+    <div class="path" id="path" aria-label="How a packet travels: phone, Pi Zero W, DigiRig, KT-8900, then a digipeater">
+      <div class="node"><b>Your phone</b><span>aprs.fi or RadioMail, over Wi-Fi to port 8001</span></div>
+      <div class="node"><b>Pi Zero W</b><span>Dire Wolf turns the packet into 1200-baud tones</span></div>
+      <div class="node"><b>DigiRig</b><span>plays the tones into the mic and keys PTT</span></div>
+      <div class="node"><b>KT-8900</b><span>25 W on 2 m, from a whip or a J-pole</span></div>
+      <div class="node"><b>A digipeater</b><span>hears it and repeats it onward</span></div>
+    </div>
+    <div class="lcd mono" id="lcd" aria-live="polite"><span class="dim">Dire Wolf log</span>
+[0L] N0CALL-7>APRS,WIDE2-1:>On the J-pole
+[0.4] N0CALL-7>APRS,W7XYZ-10*:>On the J-pole</div>
+    <button class="replay" id="replay" type="button">Send it again</button>
+  </div>
+</header>
+
+<main>
+<section id="what">
+  <div class="wrap split">
+    <div class="prose">
+      <h2>What it does</h2>
+      <ul>
+        <li><strong>A KISS TNC over TCP</strong> on port 8001, plus AGW on 8000, so phone apps can use the radio.</li>
+        <li><strong>Its own Wi-Fi network</strong> in the field, or a network you know when one is in range.</li>
+        <li><strong>Found automatically</strong> by aprs.fi, which sees it over mDNS.</li>
+        <li><strong>Optional fill-in digipeating</strong> (<code>WIDE1-1</code>), switched by a button. Off at every boot.</li>
+        <li><strong>A small status screen</strong>: Wi-Fi, connected apps, the last station heard and its audio level.</li>
+        <li><strong>No internet needed</strong>, to flash it or to run it.</li>
+      </ul>
+    </div>
+    <div class="prose">
+      <h2>What it won't do</h2>
+      <p>It never transmits by itself. There are no beacons, and the radio keys only when an app sends a packet or while you've switched digipeating on.</p>
+      <p>It ships with the callsign <code>N0CALL</code>, and digipeating refuses to start until you set yours.</p>
+      <div class="callout"><p><strong>Status, December 2026:</strong> APRS beacons and messages, a Winlink session over packet, and hours of digipeating all work. The DigiRig dropping off USB while transmitting hasn't come back since a USB hub HAT went in, but its cause is still unknown.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="hardware">
+  <div class="wrap">
+    <h2>Hardware</h2>
+    <table>
+      <thead><tr><th>Part</th><th>What it is</th><th>Why it matters</th></tr></thead>
+      <tbody>
+        <tr><td>Computer</td><td>Raspberry Pi Zero W v1.1</td><td>Single-core ARMv6, so the image is 32-bit and Dire Wolf is rebuilt without NEON.</td></tr>
+        <tr><td>Screen</td><td>Adafruit Mini PiTFT 1.3", 240×240</td><td>Two buttons: hold the upper one to toggle digipeating, press the lower one to change pages.</td></tr>
+        <tr><td>USB</td><td>Waveshare 4-port USB hub HAT</td><td>No USB drops since it went in.</td></tr>
+        <tr><td>Interface</td><td>DigiRig Mobile</td><td>A CM108 sound card plus a CP2102N serial chip, with PTT on RTS.</td></tr>
+        <tr><td>Radio</td><td>QYT KT-8900 (plain, not the D)</td><td>The KT-8900D cable tables don't fit this radio.</td></tr>
+        <tr><td>Power</td><td>12 V LiFePO4</td><td>The radio directly, the Pi through a 12→5 V buck.</td></tr>
+        <tr><td>Antenna</td><td>~28" folding whip, or a J-pole</td><td>The whip sits inches from the Pi, which is the hard case for RF.</td></tr>
+      </tbody>
+    </table>
+
+    <h3>How it fits together</h3>
+    <pre class="mermaid">
+flowchart LR
+  bat["12 V battery"] --> fuse["main fuse"]
+  fuse --> radio["QYT KT-8900, 25 W"]
+  fuse --> buck["12 to 5 V buck"] --> pi["Pi Zero W + hub HAT + screen"]
+  pi -- "USB" --> rig["DigiRig"]
+  rig -- "mic + PTT, front RJ-45" --> radio
+  radio -- "speaker, rear 3.5 mm" --> rig
+  radio -- "coax, common-mode choke" --> ant(("whip or J-pole"))
+  pi -. "Wi-Fi" .-> phone["phone: aprs.fi, RadioMail"]
+    </pre>
+  </div>
+</section>
+
+<section id="cable">
+  <div class="wrap split">
+    <div class="prose">
+      <h2>The radio cable</h2>
+      <p>The KT-8900 splits the job across two jacks. Receive audio comes off the rear 3.5 mm jack, and transmit goes in the front RJ-45 mic jack. The DigiRig takes both on one TRRS plug, so the cable is a Y.</p>
+      <h3>Receive: rear 3.5 mm jack</h3>
+      <ul>
+        <li>Jack <strong>tip</strong> (speaker audio) to DigiRig <strong>tip</strong> (audio in)</li>
+        <li>Jack <strong>sleeve</strong> to DigiRig <strong>sleeve</strong> (ground)</li>
+      </ul>
+      <p>The jack is 3-pole on this radio. Plugging in mutes the radio's speaker.</p>
+      <h3>Check before you trust it</h3>
+      <p>With the radio on, RJ-45 pin 7 to pin 6 should read about +8 V. That proves the pin order isn't mirrored.</p>
+      <p>The mic input wants tens of millivolts, so the DigiRig's TX level starts low (22 %). The volume knob works only near minimum, so mark the spot that gives Dire Wolf an audio level near 50.</p>
+    </div>
+    <div>
+      <h3 style="margin-top:0">Transmit: front RJ-45, T568B colours</h3>
+      <table class="wires">
+        <thead><tr><th>Pin and wire</th><th>Function</th><th>To the DigiRig</th></tr></thead>
+        <tbody>
+          <tr><td><span class="wire w-gw"></span>3</td><td>MIC</td><td>ring 1, audio out</td></tr>
+          <tr><td><span class="wire w-bw"></span>5</td><td>PTT</td><td>ring 2</td></tr>
+          <tr><td><span class="wire w-b"></span>4</td><td>MIC ground</td><td>sleeve</td></tr>
+          <tr><td><span class="wire w-g"></span>6</td><td>Ground</td><td>sleeve</td></tr>
+          <tr><td><span class="wire w-brw"></span>7</td><td>+8 V out</td><td class="warn">cut back and insulate</td></tr>
+        </tbody>
+      </table>
+      <p style="margin-top:.75rem;color:var(--ink-2)">Pins 1, 2 and 8 are unused. The pinout is from QYT's own manual, page 2.</p>
+    </div>
+  </div>
+</section>
+
+<section id="use">
+  <div class="wrap split">
+    <div class="prose">
+      <h2>Using it</h2>
+      <ol class="steps">
+        <li><strong>Set your callsign once.</strong> It's <code>CALLSIGN=</code> in <code>/etc/default/digipack</code>, or bake it in with <code>sudo CALLSIGN=K1ABC-7 ./build.sh …</code>.</li>
+        <li><strong>Power up</strong> the radio on your frequency, then the Pi. It boots in about a minute.</li>
+        <li><strong>Join Wi-Fi <code>digipack</code></strong> on your phone. A fresh image uses the password <code>12345678</code>: change it with <code>sudo digipack-wifi ap-password</code>.</li>
+        <li><strong>Connect an app.</strong> aprs.fi finds "Dire Wolf on digipack" by itself. In RadioMail choose Packet, KISS over TCP, host <code>192.168.73.1</code>, port <code>8001</code>.</li>
+      </ol>
+      <p>For Winlink, pick a gateway that does Packet 1200, not just VARA FM.</p>
+    </div>
+    <div class="prose">
+      <h3 style="margin-top:0">Over SSH</h3>
+<pre><span class="c"># live packets: [0.x] heard, [0L] sent by an app, [0H] digipeated</span>
+journalctl -u direwolf -f
+
+<span class="c"># digipeating, also on the screen's upper button</span>
+sudo digipack-digi on | off | status
+
+<span class="c"># Wi-Fi: networks to join, and the AP password</span>
+sudo digipack-wifi list
+sudo digipack-wifi add "Camp WiFi"
+sudo digipack-wifi ap-password</pre>
+      <p>The root filesystem is read-only, so a power cut can't corrupt the card. The Wi-Fi tool saves its changes through that. For anything else, switch it off with <code>sudo raspi-config nonint do_overlayfs 1</code> and reboot.</p>
+    </div>
+  </div>
+</section>
+
+<section id="build">
+  <div class="wrap split">
+    <div class="prose">
+      <h2>Build and flash</h2>
+      <p>The image builds in a chroot on an arm64 Raspberry Pi with 32-bit support, in about two minutes. <code>build.sh</code> runs about 30 checks and refuses to call an image good if any fail: ARMv6 kernel present, no NEON in Dire Wolf, the patched serial driver in place, the screen renders a frame.</p>
+      <p>Flash it with Raspberry Pi Imager (<em>Use custom</em>, with no OS customisation), balenaEtcher or <code>dd</code>. After the first boot, turn on read-only root.</p>
+    </div>
+    <div>
+<pre>sudo ./build-direwolf-armv6.sh base.img debs
+sudo CALLSIGN=K1ABC-7 ./build.sh base.img authorized_keys \
+     digipack.img debs/direwolf_*+armv6_armhf.deb
+xz -T0 -k digipack.img
+
+<span class="c"># after the first boot</span>
+sudo raspi-config nonint do_overlayfs 0 &amp;&amp; sudo reboot</pre>
+    </div>
+  </div>
+</section>
+
+<section id="lessons">
+  <div class="wrap split">
+    <div class="prose">
+      <h2>What we learned the hard way</h2>
+      <ul>
+        <li><strong>An arm64 image can't boot a Zero W.</strong> The green LED just blinks 8 times.</li>
+        <li><strong>Debian's armhf Dire Wolf crashes on ARMv6.</strong> Its build probes the build machine for NEON and bakes it in.</li>
+        <li><strong>Linux keys the radio whenever the serial port opens.</strong> The kernel raises RTS on open, and RTS is PTT. A small <code>cp210x</code> patch starts the port at B0 so RTS stays low.</li>
+        <li><strong>A USB drop in the middle of a transmission leaves PTT stuck on.</strong> Set the radio's time-out timer short.</li>
+        <li><strong>Tell iOS there's no gateway</strong> and it keeps cellular for the internet while using the pack's Wi-Fi for the TNC.</li>
+      </ul>
+    </div>
+    <div class="prose">
+      <h2>Built with Claude</h2>
+      <p>K1NOT built digipack with Claude, Anthropic's AI model, working through Claude Code. K1NOT did everything physical, from soldering and building the pack to holding the radio, and gave the go for every transmission.</p>
+      <p>Claude wrote the image build and its checks, tracked down the NEON crash and the startup keying, wrote the kernel patch and the status screen driver, and read the radio's pinout out of a scanned manual. It ran the USB-drop investigation one variable at a time and supported the on-air tests from the logs. It wasn't flawless, and the engineering log records the misses along with the fixes.</p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    digipack is an amateur radio project. Transmit only with a licence and on frequencies you're allowed to use.
+  </div>
+</footer>
+
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "base", themeVariables: {
+    primaryColor: "#dfe5dd", primaryBorderColor: "#2c6b6f", primaryTextColor: "#1d2721",
+    lineColor: "#4a5a50", edgeLabelBackground: "#ccd5cb", tertiaryColor: "#ccd5cb",
+    fontFamily: "Archivo, sans-serif" } });
+</script>
+<script>
+  // One orchestrated moment: a packet walks the path, and the log shows it going out and coming back.
+  (function () {
+    const nodes = [...document.querySelectorAll('#path .node')];
+    const lcd = document.getElementById('lcd');
+    const btn = document.getElementById('replay');
+    const head = '<span class="dim">Dire Wolf log</span>\n';
+    const sent = '[0L] N0CALL-7>APRS,WIDE2-1:>On the J-pole';
+    const back = '[0.4] N0CALL-7>APRS,W7XYZ-10*:>On the J-pole';
+    const still = matchMedia('(prefers-reduced-motion: reduce)');
+    let timers = [];
+    function run() {
+      timers.forEach(clearTimeout); timers = [];
+      if (still.matches) { lcd.innerHTML = head + sent + '\n' + back; return; }
+      nodes.forEach(n => n.classList.remove('lit'));
+      lcd.innerHTML = head;
+      nodes.forEach((n, i) => timers.push(setTimeout(() => {
+        nodes.forEach(m => m.classList.remove('lit'));
+        n.classList.add('lit');
+        if (i === 1) lcd.innerHTML = head + sent;
+      }, 400 + i * 650)));
+      timers.push(setTimeout(() => { lcd.innerHTML = head + sent + '\n' + back; }, 400 + nodes.length * 650));
+    }
+    btn.addEventListener('click', run);
+    run();
+  })();
+</script>
+</body>
+</html>

@@ -4,16 +4,16 @@
 THIS KEYS THE TRANSMITTER. Run it on the card only when the user has said go, with the
 radio's TOT set and low power or a dummy load:
 
-    scp tools/kiss-tx.py pi@<home-IP>:/tmp/ && ssh pi@<home-IP> python3 /tmp/kiss-tx.py
+    scp tools/kiss-tx.py pi@<home-IP>:/tmp/ && ssh pi@<home-IP> python3 /tmp/kiss-tx.py --src YOURCALL
 
-Usage: kiss-tx.py [text] [--src K1NOT] [--path WIDE2-1] [--host 127.0.0.1] [--port 8001]
+Usage: kiss-tx.py [text] --src YOURCALL [--path WIDE2-1] [--host 127.0.0.1] [--port 8001]
 """
 import argparse
 import socket
 
 ap = argparse.ArgumentParser()
 ap.add_argument('text', nargs='?', default='digipack TX test')
-ap.add_argument('--src', default='K1NOT')
+ap.add_argument('--src', required=True, help='your callsign: the frame goes out as from this station')
 ap.add_argument('--path', default='', help='comma-separated digipeater path')
 ap.add_argument('--host', default='127.0.0.1')
 ap.add_argument('--port', type=int, default=8001)

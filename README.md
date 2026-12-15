@@ -8,12 +8,13 @@ RadioMail connect to it over Wi-Fi.
 This repo builds the SD-card image the Pi runs. It also holds the patches, tools
 and debugging notes from getting it to work.
 
-```
-        ┌──────────────┐   Wi-Fi    ┌─────────────────────────┐   USB    ┌─────────┐  audio + PTT  ┌──────────┐
-        │  iPhone      │ ─────────▶ │  Pi Zero W "digipack"   │ ───────▶ │ DigiRig │ ────────────▶ │ KT-8900  │ ))) 2 m
-        │  aprs.fi     │  KISS/TCP  │  Dire Wolf 1.7 soft TNC │  (hub    │ CM108 + │ ◀──────────── │  25 W    │
-        │  RadioMail   │  :8001     │  status screen, buttons │   HAT)   │ CP2102N │   speaker     │  mobile  │
-        └──────────────┘            └─────────────────────────┘          └─────────┘               └──────────┘
+```mermaid
+flowchart LR
+  phone["📱 Phone<br>aprs.fi · RadioMail"] -- "Wi-Fi<br>KISS over TCP :8001" --> pi["Pi Zero W<br>Dire Wolf soft TNC<br>status screen"]
+  pi -- "USB<br>(hub HAT)" --> rig["DigiRig<br>CM108 audio + CP2102N PTT"]
+  rig -- "mic audio + PTT" --> radio["QYT KT-8900<br>25 W, 2 m / 70 cm"]
+  radio -- "speaker audio" --> rig
+  radio -.-> ant(("antenna"))
 ```
 
 **Status (December 2026):** it works end to end.
@@ -72,30 +73,22 @@ hasn't happened since a USB hub HAT went in, but the cause is still unknown. See
 
 ### Block diagram
 
-```
-                                   ┌───────────────────────── manpack ─────────────────────────────┐
-                                   │                                                                │
-   ┌─────────────────┐  12 V       │   ┌──────────┐ fuse   ┌──────────────────┐                     │
-   │ 12 V LiFePO4    │─────────────┼──▶│ main fuse├───────▶│ QYT KT-8900      │── coax ──▶ whip /   │
-   │ battery         │             │   └────┬─────┘ (lead)│ 25 W, 2 m / 70cm │  (choke)   J-pole   │
-   └─────────────────┘             │        │             └──▲──────────┬────┘                     │
-                                   │        │ 12 V          MIC + PTT   │ speaker audio            │
-                                   │        ▼              (RJ-45)     │ (rear 3.5 mm)            │
-                                   │   ┌──────────┐           │        ▼                           │
-                                   │   │ 12→5 V   │      ┌────┴──────────────┐                     │
-                                   │   │ buck     │      │ DigiRig  (TRRS)   │                     │
-                                   │   └────┬─────┘      │ CM108  ◀▶ audio   │                     │
-                                   │        │ 5 V        │ CP2102N ─▶ PTT    │                     │
-                                   │        ▼            └────────▲──────────┘                     │
-                                   │   ┌────────────────────┐     │ USB (ferrites)                 │
-                                   │   │ Pi Zero W          │     │                                │
-                                   │   │  + USB hub HAT ────┼─────┘                                │
-                                   │   │  + 240×240 screen  │                                      │
-                                   │   └─────────┬──────────┘                                      │
-                                   └─────────────┼──────────────────────────────────────────────────┘
-                                                 │ 2.4 GHz Wi-Fi
-                                                 ▼
-                                        phone: aprs.fi, RadioMail
+```mermaid
+flowchart TB
+  bat["12 V LiFePO4 battery"] --> fuse["main fuse"]
+  fuse --> rlead["radio's fused lead"] --> radio["QYT KT-8900<br>25 W"]
+  fuse -- "planned: 2 A fuse" --> buck["12 → 5 V buck"]
+  buck -- "5 V" --> pi
+  subgraph pack["the pack"]
+    radio
+    rig["DigiRig<br>CM108 + CP2102N"]
+    pi["Pi Zero W<br>+ USB hub HAT<br>+ 240×240 screen"]
+  end
+  pi -- "USB, ferrites" --> rig
+  rig -- "MIC + PTT<br>front RJ-45" --> radio
+  radio -- "speaker audio<br>rear 3.5 mm" --> rig
+  radio -- "coax through a<br>common-mode choke" --> ant(("whip or<br>J-pole"))
+  pi -. "2.4 GHz Wi-Fi" .-> phone["📱 aprs.fi, RadioMail"]
 ```
 
 ---
@@ -108,21 +101,34 @@ The KT-8900 splits the job across two jacks. Receive comes off the **rear 3.5 mm
 jack** and transmit goes in the **front RJ-45 mic jack**. The DigiRig takes both on
 one TRRS plug, so the cable is a Y:
 
+```mermaid
+flowchart LR
+  subgraph trrs["DigiRig AUDIO jack (TRRS)"]
+    tip["tip: audio in"]
+    r1["ring 1: audio out"]
+    r2["ring 2: PTT"]
+    sl["sleeve: ground"]
+  end
+  subgraph rear["KT-8900 rear 3.5 mm jack"]
+    rtip["tip: speaker"]
+    rsl["sleeve: ground"]
+  end
+  subgraph rj["KT-8900 front RJ-45 mic jack"]
+    p3["pin 3: MIC<br>green-white"]
+    p5["pin 5: PTT<br>blue-white"]
+    p4["pin 4: MIC ground<br>blue"]
+    p6["pin 6: ground<br>green"]
+    p7["pin 7: +8 V out<br>brown-white<br>⚠ cut back and insulate"]
+  end
+  rtip --> tip
+  sl --- rsl
+  r1 --> p3
+  r2 --> p5
+  sl --- p4
+  sl --- p6
 ```
-  DigiRig AUDIO jack (TRRS)                         QYT KT-8900 (plain)
-  ─────────────────────────                         ───────────────────
 
-   tip     (audio IN)  ◀──────────────────────────  rear 3.5 mm  tip     (speaker, switched)
-   sleeve  (ground)    ───────────────────────┬───  rear 3.5 mm  sleeve  (ground)
-                                              │
-   ring 1  (audio OUT) ───────────────────────┼──▶  RJ-45 pin 3  MIC       green-white
-   ring 2  (PTT)       ───────────────────────┼──▶  RJ-45 pin 5  PTT       blue-white
-                                              ├──▶  RJ-45 pin 4  MIC GND   blue
-                                              └──▶  RJ-45 pin 6  GND       green
-
-                       RJ-45 pin 7  +8 V DC out  (brown-white)  ── CUT BACK AND INSULATE
-                       pins 1, 2, 8  unused
-```
+Pins 1, 2 and 8 are unused.
 
 **The front RJ-45 pinout**, from QYT's own manual (p. 2, looking into the socket, pin 1 on
 the left). Wire colours are for a T568B patch lead:
@@ -155,12 +161,12 @@ confirms the order isn't mirrored.
 
 ### Power
 
-```
-  12 V battery ──┬── main fuse ──┬── radio's own fused lead ──▶ KT-8900  (RX 0.3 A, TX ~3 A at 25 W)
-                 │               │
-                 │               └── (planned: 2 A fuse) ── 12→5 V buck ──▶ Pi Zero W + HAT + DigiRig
-                 │
-                 └── (planned: ≥10 A master switch)
+```mermaid
+flowchart LR
+  bat["12 V battery"] --> fuse["main fuse"]
+  bat -. "planned" .-> sw["≥10 A master switch"]
+  fuse --> rlead["radio's own fused lead"] --> radio["KT-8900<br>RX 0.3 A · TX ~3 A at 25 W"]
+  fuse -- "planned: 2 A fuse" --> buck["12 → 5 V buck"] --> pi["Pi Zero W + HAT + DigiRig"]
 ```
 
 - The radio won't transmit below about 10 V.
@@ -183,28 +189,24 @@ What's in place, and what's planned:
 
 ### What runs on the Pi
 
-```
-  boot
-   │
-   ├─ digipack-rfkill.service ── unblock Wi-Fi
-   │
-   ├─ NetworkManager ─────────── home Wi-Fi (priority 200) if seen, else the "digipack" AP (100)
-   │    └─ digipack-wifi-check.timer ── every 5 min: on the AP, no phone joined? look for known networks
-   │
-   ├─ avahi ──────────────────── advertises "_kiss-tnc._tcp" on port 8001
-   │
-   ├─ direwolf.service ───────── /usr/local/sbin/digipack-direwolf
-   │    │  1. find the DigiRig: CM108 sound card (USB 0d8c:*), CP210x tty (/dev/serial/by-id)
-   │    │  2. back off if Dire Wolf keeps dying (3 short runs in 10 min → wait 60 s … 10 min)
-   │    │  3. set the mixer from /etc/default/digipack (TX 22 %, RX 43 %, monitor loop muted)
-   │    │  4. fill /etc/digipack/direwolf.conf.in → /run/direwolf/direwolf.conf
-   │    │     (+ a DIGIPEAT line if /run/digipack/digipeat exists)
-   │    └─ exec direwolf ─── KISS :8001, AGW :8000, PTT = RTS on the CP210x
-   │         (no DigiRig? exit 1, and systemd retries every 5 s, so plug it in any time)
-   │
-   └─ digipack-display.service ─ status screen, 2 s refresh, Nice=15
-        ├─ GPIO23 held 1.5 s → digipack-digi toggle (digipeating on/off, restarts Dire Wolf)
-        └─ GPIO24 press      → next page
+```mermaid
+flowchart TB
+  boot(["boot"]) --> rfkill["digipack-rfkill<br>unblock Wi-Fi"]
+  boot --> nm["NetworkManager"]
+  nm -- "known network in range<br>priority 200" --> sta["join it<br>(home Wi-Fi, or one added with digipack-wifi)"]
+  nm -- "otherwise<br>priority 100" --> ap["raise the digipack AP<br>192.168.73.1"]
+  ap -. "every 5 min, if no phone is joined" .-> check["digipack-wifi-check<br>known network in range? switch"]
+  boot --> avahi["avahi<br>advertise _kiss-tnc._tcp :8001"]
+  boot --> dw["direwolf.service<br>digipack-direwolf"]
+  dw --> find{"DigiRig<br>plugged in?"}
+  find -- "no" --> retry["exit 1<br>systemd retries in 5 s"] --> dw
+  find -- "yes" --> backoff{"3+ short runs<br>in 10 min?"}
+  backoff -- "yes" --> wait["wait 60 s … 10 min"] --> mixer
+  backoff -- "no" --> mixer["set mixer<br>TX 22 %, RX 43 %"]
+  mixer --> conf["write /run/direwolf/direwolf.conf<br>+ DIGIPEAT if switched on"]
+  conf --> run["Dire Wolf<br>KISS :8001 · AGW :8000 · PTT on RTS"]
+  boot --> disp["digipack-display<br>screen + buttons"]
+  disp -- "hold upper button 1.5 s" --> digi["digipack-digi toggle"] --> dw
 ```
 
 ### Choices worth knowing about
@@ -226,19 +228,32 @@ What's in place, and what's planned:
 
 ### Network modes
 
-```
-  At home                                    In the field
-  ───────                                    ────────────
-  phone ── home router ── digipack           phone ──── digipack AP
-           192.168.1.x    <home-IP>                   SSID  digipack
-                                                        PSK   (yours)  
-                                                        Pi    192.168.73.1
-                                                        DHCP  192.168.73.x (no gateway)
+```mermaid
+flowchart LR
+  subgraph home["At home"]
+    hp["📱 phone"] --- router["home router"] --- hpi["digipack<br><home-IP>"]
+  end
+  subgraph field["In the field"]
+    fp["📱 phone<br>192.168.73.x<br>no gateway, so cellular stays on"] -- "Wi-Fi digipack" --- fpi["digipack AP<br>192.168.73.1"]
+  end
 ```
 
 ---
 
 ## Using it
+
+### First: set your callsign
+
+Images ship with **`N0CALL`**, and digipeating refuses to switch on until you change it.
+It's what Dire Wolf digipeats under. Apps send their own callsign over KISS.
+
+```
+sudo raspi-config nonint do_overlayfs 1 && sudo reboot     # only if read-only root is on
+sudo sed -i 's/^CALLSIGN=.*/CALLSIGN=K1ABC-7/' /etc/default/digipack
+sudo systemctl restart direwolf                            # the banner shows the callsign
+```
+
+Or bake it into the image: `sudo CALLSIGN=K1ABC-7 ./build.sh ...`.
 
 ### In the field
 
@@ -369,7 +384,7 @@ when you mean to transmit.
 
 | Tool | Runs on | What it does |
 | --- | --- | --- |
-| `tools/kiss-tx.py "text" [--src K1NOT] [--path WIDE2-1]` | the card | Sends one APRS status frame through Dire Wolf's KISS port. `--path` asks for digipeating. |
+| `tools/kiss-tx.py "text" --src YOURCALL [--path WIDE2-1]` | the card | Sends one APRS status frame through Dire Wolf's KISS port. `--path` asks for digipeating. |
 | `tools/rts-check.py` | the card, **radio off** | Opens the PTT port the way Dire Wolf does and reports whether RTS went high. Stock driver: yes. Patched: no. |
 | `tools/start-test.sh` | the card | Starts Dire Wolf 5 times and counts USB drops per start. Only keys with the stock driver. |
 | `kernel/build-cp210x.sh [--install]` | the card or a chroot | Builds the patched `cp210x` for a kernel. The undo is in its header. |

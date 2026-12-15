@@ -470,10 +470,10 @@ def main():
         if len(sys.argv) == 4:              # --png FILE DEMO: a canned state, for previews
             log.rx, log.tx, log.last_call, log.last_level, log.last_time = 41, 3, "W7ABC-9", 47, time.monotonic() - 95
             if sys.argv[3] == "packets":
-                for line in ("[0L] K1NOT>APRS:>digipack TX test",
+                for line in ("[0L] N0CALL>APRS:>digipack TX test",
                              "[0.3] W7ABC-9>S7PUQQ,WIDE1-1,WIDE2-1:`2(Xl K>/`\"4T}en route, monitoring 146.520",
-                             "[0H] W7ABC-9>S7PUQQ,K1NOT*,WIDE2-1:`2(Xl K>/`\"4T}en route, monitoring 146.520",
-                             "[0.2] K1NOT-10>APDW17,WIDE1-1:!4736.00N/12219.00W#digi",
+                             "[0H] W7ABC-9>S7PUQQ,N0CALL*,WIDE2-1:`2(Xl K>/`\"4T}en route, monitoring 146.520",
+                             "[0.2] W7XYZ-10>APDW17,WIDE1-1:!4736.00N/12219.00W#digi",
                              "[0.4] WA7WWW-15>APRS,WIDE2-1:T#123,100,200,300,400,500,00000000"):
                     log.feed(line)
                 render_packets(DEMOS["good"], log).convert("RGB").save(sys.argv[2])

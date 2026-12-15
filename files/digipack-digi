@@ -10,7 +10,9 @@ want=${1:-status}
 [ "$want" != toggle ] || { if [ -e "$flag" ]; then want=off; else want=on; fi; }
 case "$want" in
   status) state; exit 0 ;;
-  on)  install -d -m755 "${flag%/*}"; touch "$flag" ;;
+  on)  CALLSIGN=N0CALL; [ ! -r /etc/default/digipack ] || . /etc/default/digipack
+        [ "${CALLSIGN^^}" != N0CALL ] || { echo "set CALLSIGN in /etc/default/digipack first: digipeating needs your callsign" >&2; exit 1; }
+        install -d -m755 "${flag%/*}"; touch "$flag" ;;
   off) rm -f "$flag" ;;
   *) echo "usage: digipack-digi on|off|toggle|status" >&2; exit 2 ;;
 esac

@@ -258,7 +258,7 @@ unaffected).
   `usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_a44b7e421bcef011baa88cc5e9520995-if00-port0`.
   The CM108 is `0d8c:0012`. The mixer is re-applied on every Dire Wolf start
   from `/etc/default/digipack`: `TX_LEVEL=22%` (Speaker 8/37), `RX_LEVEL=43%`.
-- **Generated Dire Wolf config:** `/run/direwolf/direwolf.conf`. `MYCALL K1NOT`, `PTT
+- **Generated Dire Wolf config:** `/run/direwolf/direwolf.conf`. `MYCALL` from `CALLSIGN=` in `/etc/default/digipack` (the card: `K1NOT`), `PTT
   /dev/ttyUSB0 RTS`, `TXDELAY 30`, `TXTAIL 10`, KISS 8001, AGW 8000, no beacons.
 - **TEMPORARY:** `/etc/systemd/journald.conf.d/zz-debug-persistent.conf` (`Storage=persistent`,
   `SystemMaxUse=32M`) plus `/var/log/journal/`.
@@ -307,7 +307,7 @@ trust this file for anything measured.
 | USB | A **USB HAT** on the GPIO header fans the Pi's one USB port out to the DigiRig and a cabled u-blox GPS puck. A micro-USB dongle hub is the field spare. |
 | Enclosure | A "Delta Bag" knock-off: clamshell, opens to the right, dual loop fields. The radio and electronics go on a laser-cut panel (two layers of 3 mm birch, 223 × 144 mm) Velcroed inside. The battery is in the opposite half or outside. Run it open to vent; the radio's fan edge faces right. |
 | Antenna | A ¼-wave whip on a fold-over hinge, on a **~490 mm aluminium MOLLE spine bonded to the coax shield as a counterpoise**. RG-316 through a drainage eyelet or SO-239 bulkhead. A roll-up J-pole for deployed use. **Plan: a common-mode choke at the feedpoint.** |
-| Callsign | The plan says **K1NOT-7**. digipack currently uses `MYCALL K1NOT`. |
+| Callsign | The plan says **K1NOT-7**. digipack uses `CALLSIGN=K1NOT` on the card. **The repo default is `N0CALL`** (2026-12-15), so nobody else ships the user's call by accident. |
 
 **Why it matters for the TX problem:** the plan's risk table predicted this failure.
 - **Risk #4, common-mode current on the coax braid:** "Pi/DigiRig lockups or USB dropouts
@@ -428,7 +428,7 @@ Everything is baked at build time, so **the card never needs internet**, to flas
 | --- | --- |
 | Hostname | `digipack` (`digipack.local` over mDNS) |
 | AP | SSID `digipack`, PSK `12345678` in images (the card's was changed by the user), ch 6, 2.4 GHz, WPA2; **192.168.73.1/24**, DHCP via NM `shared` |
-| TNC | Dire Wolf 1.7 (rebuilt for ARMv6), **KISS TCP :8001**, AGW :8000, 1200 baud, `MYCALL K1NOT` |
+| TNC | Dire Wolf 1.7 (rebuilt for ARMv6), **KISS TCP :8001**, AGW :8000, 1200 baud, `MYCALL` from `CALLSIGN=` in `/etc/default/digipack`: **`N0CALL` by default**, `sudo CALLSIGN=... ./build.sh` bakes one in. While it's N0CALL, `digipack-digi on` refuses and `digipack-direwolf` leaves out the DIGIPEAT line. `tools/kiss-tx.py` needs `--src` |
 | Discovery | avahi advertises `_kiss-tnc._tcp` port 8001 as "Dire Wolf on digipack" |
 | Login | `pi`, **keys only**: the keys repo's 13 authorized_keys (from `the infra repo/the keys repo`); NOPASSWD sudo; password locked |
 

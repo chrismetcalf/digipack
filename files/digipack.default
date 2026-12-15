@@ -1,7 +1,13 @@
-# /etc/default/digipack -- DigiRig audio levels, applied on every direwolf start.
-# Tune, then: sudo systemctl restart direwolf
+# /etc/default/digipack -- callsign and DigiRig audio levels, applied on every direwolf start.
+# Change, then: sudo systemctl restart direwolf
+#
+# CALLSIGN: YOUR callsign, optionally with an SSID (K1ABC or K1ABC-7). Dire Wolf uses it
+# for digipeating and AGW. Apps such as aprs.fi and RadioMail send their own over KISS.
+# Digipeating stays off while it is N0CALL.
+CALLSIGN=N0CALL
+#
 #   RX: watch `journalctl -u direwolf -f`; Dire Wolf prints "audio level = N(..)"
 #       for each received packet -- aim for roughly 30-60.
 #   TX: raise until the far end decodes you reliably, then back off a little.
-TX_LEVEL=22%   # KT-8900 mic jack, Speaker 8/37: K1NOT-10 decoded 11 of 11 test frames (2026-12-13)
+TX_LEVEL=22%   # KT-8900 mic jack, Speaker 8/37: a nearby station decoded 11 of 11 test frames (2026-12-13)
 RX_LEVEL=43%   # KT-8900 rear jack, volume near minimum: packets at ~50 (2026-11-17)

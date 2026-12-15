@@ -14,6 +14,7 @@
 # which cannot run arm64 at all -- it blinks 7/8 and stops) as well as the Zero 2 W.
 # The result boots straight into:
 #   - Dire Wolf on the DigiRig (CM108 audio + CP210x RTS PTT), KISS :8001, AGW :8000
+#   - Dire Wolf's callsign from CALLSIGN= in /etc/default/digipack (N0CALL unless built with CALLSIGN=)
 #   - its own Wi-Fi AP "digipack" / 12345678 at 192.168.73.1, DHCP with no gateway
 #   - avahi advertising _kiss-tnc._tcp so aprs.fi / RadioMail find the TNC
 #   - ssh for user pi, keys only, NOPASSWD sudo
@@ -98,6 +99,10 @@ echo "== files"
 install -Dm644 "$F/direwolf.conf.in"         "$R/etc/digipack/direwolf.conf.in"
 install -Dm755 "$F/digipack-direwolf"        "$R/usr/local/sbin/digipack-direwolf"
 install -Dm644 "$F/digipack.default"         "$R/etc/default/digipack"
+if [ -n "${CALLSIGN:-}" ]; then    # bake your callsign: sudo CALLSIGN=K1ABC ./build.sh ...
+  [[ ${CALLSIGN^^} =~ ^[A-Z0-9]{3,6}(-([0-9]|1[0-5]))?$ ]] || { echo "CALLSIGN=$CALLSIGN is not a callsign" >&2; exit 1; }
+  sed -i "s/^CALLSIGN=.*/CALLSIGN=${CALLSIGN^^}/" "$R/etc/default/digipack"
+fi
 install -Dm644 "$F/direwolf.service"         "$R/etc/systemd/system/direwolf.service"
 install -Dm644 "$F/digipack-rfkill.service"  "$R/etc/systemd/system/digipack-rfkill.service"
 install -Dm755 "$F/digipack-digi"            "$R/usr/local/sbin/digipack-digi"
@@ -206,7 +211,8 @@ ck "cmdline is one line"               "[ \"\$(wc -l < $B/cmdline.txt)\" -le 1 ]
 ck "onboard audio off, bt off"         "grep -q '^dtparam=audio=off' $B/config.txt && grep -q '^dtoverlay=disable-bt' $B/config.txt"
 ck "display service enabled, SPI on"   "[ -L $R/etc/systemd/system/multi-user.target.wants/digipack-display.service ] && grep -q '^dtparam=spi=on' $B/config.txt"
 ck "display renders a frame"           "chroot $R /usr/local/sbin/digipack-display --png /tmp/digipack-screen.png && [ -s $R/tmp/digipack-screen.png ]"
-ck "template has both placeholders"    "grep -q @CARD@ $R/etc/digipack/direwolf.conf.in && grep -q @PTT@ $R/etc/digipack/direwolf.conf.in"
+ck "template has its placeholders"     "grep -q @CARD@ $R/etc/digipack/direwolf.conf.in && grep -q @PTT@ $R/etc/digipack/direwolf.conf.in && grep -q '^MYCALL @CALL@' $R/etc/digipack/direwolf.conf.in"
+ck "callsign ($(sed -n 's/^CALLSIGN=//p' "$R/etc/default/digipack"))" "grep -q '^CALLSIGN=' $R/etc/default/digipack"
 ck "Zero W kernel + dtb (ARMv6)"       "[ -s $B/kernel.img ] && [ -s $B/bcm2708-rpi-zero-w.dtb ] && [ -s $B/kernel7.img ] && [ -s $B/bcm2710-rpi-zero-2-w.dtb ]"
 ck "not forced 64-bit"                 "! grep -q '^arm_64bit=1' $B/config.txt"
 ck "direwolf is the +armv6 build, held" "chroot $R dpkg-query -W -f '\${Version}' direwolf | grep -q '+armv6\$' && chroot $R apt-mark showhold | grep -qx direwolf"

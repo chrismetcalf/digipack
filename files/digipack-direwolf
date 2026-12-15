@@ -10,6 +10,7 @@
 # transmissions. digipack-digi clears the history, since its restarts are wanted.
 set -euo pipefail
 
+CALLSIGN=N0CALL  # set yours in /etc/default/digipack
 TX_LEVEL=22%   # CM108 "Speaker" = audio into the radio's mic
 RX_LEVEL=43%   # CM108 "Mic" capture = audio from the radio's speaker
 # shellcheck disable=SC1091
@@ -67,11 +68,18 @@ amixer -q -c "$card" sset Mic capture "$RX_LEVEL" cap   || echo "digipack: could
 amixer -q -c "$card" sset Mic playback 0% mute          || true
 amixer -q -c "$card" sset 'Auto Gain Control' off       || true
 
-sed -e "s|@CARD@|$card|g" -e "s|@PTT@|$ptt|g" "$tmpl" > "$conf"
+CALLSIGN=${CALLSIGN^^}
+if ! [[ $CALLSIGN =~ ^[A-Z0-9]{3,6}(-([0-9]|1[0-5]))?$ ]]; then
+  echo "digipack: CALLSIGN=$CALLSIGN in /etc/default/digipack is not a callsign; using N0CALL" >&2
+  CALLSIGN=N0CALL
+fi
+sed -e "s|@CARD@|$card|g" -e "s|@PTT@|$ptt|g" -e "s|@CALL@|$CALLSIGN|g" "$tmpl" > "$conf"
 digi=off
-if [ -e /run/digipack/digipeat ]; then    # set by digipack-digi; gone after a reboot
+if [ -e /run/digipack/digipeat ] && [ "${CALLSIGN%%-*}" = N0CALL ]; then
+  echo "digipack: digipeating is switched on but CALLSIGN is N0CALL: set yours in /etc/default/digipack; not digipeating" >&2
+elif [ -e /run/digipack/digipeat ]; then    # set by digipack-digi; gone after a reboot
   digi=on
   printf '\n# Fill-in digipeater: only packets whose next hop is WIDE1-1.\nDIGIPEAT 0 0 ^WIDE1-1$ ^WIDE1-1$\n' >> "$conf"
 fi
-echo "digipack: DigiRig audio card $card, PTT $ptt (RTS), TX $TX_LEVEL, RX $RX_LEVEL, digipeat $digi"
+echo "digipack: $CALLSIGN, DigiRig audio card $card, PTT $ptt (RTS), TX $TX_LEVEL, RX $RX_LEVEL, digipeat $digi"
 exec /usr/bin/direwolf -t 0 -c "$conf"
