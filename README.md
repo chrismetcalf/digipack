@@ -40,6 +40,7 @@ hasn't happened since a USB hub HAT went in, but the cause is still unknown. See
 - [Tools](#tools)
 - [Known issues](#known-issues)
 - [Repo layout](#repo-layout)
+- [License](#license)
 - [How this was built: working with Claude](#how-this-was-built-working-with-claude)
 
 ---
@@ -231,7 +232,7 @@ flowchart TB
 ```mermaid
 flowchart LR
   subgraph home["At home"]
-    hp["📱 phone"] --- router["home router"] --- hpi["digipack<br><home-IP>"]
+    hp["📱 phone"] --- router["home router"] --- hpi["digipack<br>an address from your router"]
   end
   subgraph field["In the field"]
     fp["📱 phone<br>192.168.73.x<br>no gateway, so cellular stays on"] -- "Wi-Fi digipack" --- fpi["digipack AP<br>192.168.73.1"]
@@ -272,7 +273,7 @@ and later you can also add it by hand: TCP, `192.168.73.1`, port `8001`.
 
 ### RadioMail (Winlink)
 
-**Packet → KISS over TCP**, host **`192.168.73.1`** (or `<home-IP>` at home), port
+**Packet → KISS over TCP**, host **`192.168.73.1`** (or its address on your home network), port
 **`8001`**. RadioMail doesn't discover the TNC, so you enter it by hand.
 - **Pick a gateway that does Packet 1200**, not just VARA FM. W7MIR-12 has worked.
 - Set the radio to the gateway's frequency, and use TXDELAY 30 (RadioMail sends it over
@@ -292,7 +293,7 @@ sudo digipack-digi on | off | toggle | status
 ### Over SSH
 
 ```
-ssh pi@digipack.local         # or pi@192.168.73.1 on the AP, pi@<home-IP> at home. Keys only.
+ssh pi@digipack.local         # or pi@192.168.73.1 on the AP, its home-network address at home. Keys only.
 journalctl -u direwolf -f     # live packets: [0.x] heard, [0L] sent by an app, [0H] digipeated
 ```
 
@@ -339,7 +340,7 @@ sudo raspi-config nonint do_overlayfs 0 && sudo reboot
 ## Building the image
 
 The image is built on an arm64 Pi with 32-bit compat, so the armhf chroot runs natively
-(here, a host called *the build host*). It takes about 2 minutes plus compression.
+(any arm64 Linux machine that can run 32-bit ARM binaries). It takes about 2 minutes plus compression.
 
 ```
 cd ~/digipack
@@ -482,3 +483,10 @@ and the home station.
 checking its modes, and it turned out to be VARA-only. Several of its early theories about
 the USB drops were ruled out by later tests. The log records the misses along with the
 fixes.
+
+---
+
+## License
+
+[MIT](LICENSE), except `kernel/cp210x-no-rts-on-open.patch`, which modifies the Linux kernel's
+`cp210x` driver and is therefore [GPL-2.0-only](kernel/LICENSE.GPL-2.0).

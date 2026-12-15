@@ -8,3 +8,4 @@ home-wifi.nmconnection
 __pycache__/
 digipack-screen.png
 *.ko.xz
+CLAUDE.local.md

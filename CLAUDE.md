@@ -4,10 +4,13 @@ This repo builds an SD-card image for a **Pi Zero W + DigiRig** that turns the "
 (a QYT KT-8900 mobile radio in a pack) into a KISS TNC for phone apps such as aprs.fi and
 RadioMail. It also holds the debugging record for the card and radio cable.
 
-Split out of `~/src/github.com/the infra repo/digipack/` on 2026-12-12. The history up to
-then lives in that repo's untracked copy, and everything that matters is restated here. It
-replaces the DigiPi `manpack` card (`the infra repo/digipi/`), which was unreliable with
-this radio and the DigiRig.
+Split out of the user's infra repo on 2026-12-12. The history up to then lives in that repo's
+untracked copy, and everything that matters is restated here. It replaces a DigiPi `manpack`
+card, which was unreliable with this radio and the DigiRig.
+
+**Site-specific hosts, addresses and paths are in `CLAUDE.local.md`** (gitignored; this repo is
+public). This file calls them "the card's home address", "the build host", "the file
+server", "the home iGate", "the build plan" and "the infra repo".
 
 ---
 
@@ -53,7 +56,7 @@ CP2102N and CM108 still come up at full speed (12M). It fits with the screen.
 - **Winlink gateways:** confirm a gateway does **Packet 1200** before trying it. W7ACS-7 is VARA
   only. W7MIR-12 works from home. W7AUX-10 is packet on 145.050. W7AW-10 is on 439.850 (Packet and
   VARA FM).
-- **RadioMail doesn't discover the TNC:** enter it by hand: host `<home-IP>` at home or
+- **RadioMail doesn't discover the TNC:** enter it by hand: host the card's home address at home or
   `192.168.73.1` on the AP, port 8001.
 - `tools/kiss-tx.py --path WIDE2-1` asks for digipeating.
 
@@ -61,7 +64,7 @@ CP2102N and CM108 still come up at full speed (12M). It fits with the screen.
 1. A long digipeating run **on the whip, pack closed and worn**.
 2. Test the AP away from home (phones joining is still untested).
 3. Build and test a new image: `build.sh` includes the patched driver and the 22% TX level, but
-   **has not been run since**. the build host's disk was 100% full on 2026-12-13.
+   **has not been run since**. The build host's disk was 100% full on 2026-12-13.
 4. A PTT backstop besides the radio's TOT (a hardware timer on the PTT line). Check the TOT is
    set short (30-60 s).
 5. Test `digipack-wifi-check` from the AP: boot away from home Wi-Fi, then bring it in range.
@@ -107,10 +110,10 @@ were heard and repeated by K1NOT-10, and a message to `WXBOT` was acked and answ
    drops unless the stock driver is put back.
 4. Test the pack closed and worn, and the AP away from home (phones joining is still untested).
 5. Build and test a new image: `build.sh` now includes the patched driver and the 22% TX level,
-   but **has not been run since**. the build host's disk was 100% full on 2026-12-13.
+   but **has not been run since**. The build host's disk was 100% full on 2026-12-13.
 
-**Did the home station hear it?** `ssh <the home iGate>` (now the Graywolf host), then
-`journalctl -u graywolf --since ... | grep 'source=K1NOT'`. aprs.fi's lookup only finds stations
+**Did the home station hear it?** Check the home iGate's Graywolf journal for `source=K1NOT`
+(the command is in `CLAUDE.local.md`). aprs.fi's lookup only finds stations
 that sent a position. **Before sending test frames, check Dire Wolf's log for received packets:**
 on 2026-12-13 the radio was on 144.390 when everyone thought it wasn't.
 
@@ -235,7 +238,7 @@ each rebooted the Pi, with the TX lead unplugged.
 
 | | |
 | --- | --- |
-| At home (now) | `ssh pi@<home-IP>` on the `digipack-home` NM profile (priority 200). Keys only. **No `~/.ssh/config` alias.** |
+| At home (now) | `ssh pi@<the card's home address>` on the `digipack-home` NM profile (priority 200). Keys only. **No `~/.ssh/config` alias.** |
 | In the field | its own AP: SSID **`digipack`**, PSK set by the user (not recorded here), `ssh pi@192.168.73.1` or `pi@digipack.local` |
 | sudo | NOPASSWD. `pi` password locked; login shell bash |
 | Clock | UTC; no RTC |
@@ -287,7 +290,7 @@ unaffected).
 ## The physical manpack: plan vs. as-built
 
 The build plan is the vault note
-`<vault>/01 - Personal/01.10 - Projects/01.10.50 - Radio/KT8900 Manpack Build Plan.md`
+(path in `CLAUDE.local.md`)
 (2,234 lines, last reviewed 2026-09-10/13, written before the build began). **It is a plan, not an
 as-built record,** and reality has since diverged:
 - it assumes a Pi Zero **2** W running DigiPi, with no screen
@@ -430,13 +433,13 @@ Everything is baked at build time, so **the card never needs internet**, to flas
 | AP | SSID `digipack`, PSK `12345678` in images (the card's was changed by the user), ch 6, 2.4 GHz, WPA2; **192.168.73.1/24**, DHCP via NM `shared` |
 | TNC | Dire Wolf 1.7 (rebuilt for ARMv6), **KISS TCP :8001**, AGW :8000, 1200 baud, `MYCALL` from `CALLSIGN=` in `/etc/default/digipack`: **`N0CALL` by default**, `sudo CALLSIGN=... ./build.sh` bakes one in. While it's N0CALL, `digipack-digi on` refuses and `digipack-direwolf` leaves out the DIGIPEAT line. `tools/kiss-tx.py` needs `--src` |
 | Discovery | avahi advertises `_kiss-tnc._tcp` port 8001 as "Dire Wolf on digipack" |
-| Login | `pi`, **keys only**: the keys repo's 13 authorized_keys (from `the infra repo/the keys repo`); NOPASSWD sudo; password locked |
+| Login | `pi`, **keys only**: 13 authorized_keys (source in `CLAUDE.local.md`); NOPASSWD sudo; password locked |
 
 **Phone setup:**
 - **aprs.fi (iOS):** join the `digipack` Wi-Fi, and the TNC appears under KISS TNC discovery.
   aprs.fi 2.7.0 and later can also add a TCP TNC by hand.
 - **RadioMail:** Packet → KISS over TCP → host `192.168.73.1`, port `8001`, entered by hand (it
-  doesn't discover the TNC). At home the host is `<home-IP>`. It sets TXDELAY 30 over KISS.
+  doesn't discover the TNC). At home it's the card's home address. It sets TXDELAY 30 over KISS.
 
 - **It's 32-bit because the board is a Zero W.**
   - The first build (2026-11-14) used the arm64 Lite base. On the Zero W v1.1 the green LED
@@ -461,13 +464,13 @@ Everything is baked at build time, so **the card never needs internet**, to flas
 - **Home Wi-Fi for maintenance (optional).**
   - The user runs `stage-home-wifi.sh`. It reads `WIFI_SSID`/`WIFI_PSK` from this repo's
     `.env` (or `$DIGIPACK_ENV`), prints only lengths, and ships a `digipack-home` NM profile
-    (mode 0600) to `the build host:~/digipack/home-wifi.nmconnection`. `build.sh`'s 5th argument
+    (mode 0600) to the build host's kit directory. `build.sh`'s 5th argument
     installs it.
   - The profile has priority **200** vs the AP's **100**. NetworkManager holds Wi-Fi
     autoconnect while a scan runs (NM 1.52 `nm-device-wifi.c`, `get_autoconnect_allowed()`).
     So at home the card joins the LAN, and anywhere else it raises the AP.
   - The screen shows "home Wi-Fi · no AP" in that mode.
-  - `.env` used to live in `~/src/github.com/the infra repo/.env`. This repo doesn't have
+  - `.env` used to live in the infra repo. This repo doesn't have
     one yet: the user creates it, or sets `DIGIPACK_ENV`.
 - **One ARMv6 core** is shared by Dire Wolf's demodulator and everything else. So the status
   screen:
@@ -550,11 +553,11 @@ Everything is baked at build time, so **the card never needs internet**, to flas
 
 ## Build (on the build host)
 
-the build host is in `the infra repo/the build host/`: an arm64 kernel with 32-bit compat, so the armhf
-chroot runs natively, and NOPASSWD sudo.
-- **The kit** lives in `the build host:~/digipack/`: `src/` (a copy of this repo's build files),
+The build host is an arm64 Pi with 32-bit compat, so the armhf chroot runs natively, and
+NOPASSWD sudo.
+- **The kit** lives in `~/digipack/` there: `src/` (a copy of this repo's build files),
   `authorized_keys` and `burn.sh`.
-- **Disk:** the build host's disk is tight. It was 88% after a cleanup on 2026-12-11; see its doc.
+- **Disk:** the build host's disk is tight. It was 88% after a cleanup on 2026-12-11.
 
 ```
 cd ~/digipack
@@ -579,8 +582,7 @@ xz -T0 -k digipack.img
   It takes about 2 min plus the xz.
 - **The current card was built 2026-11-16 01:32** (armhf, ARMv6 direwolf, home Wi-Fi profile).
   `digipack.img.xz` is 549 MB, sha256 `55cc1e6f…`, and passed 25/25 checks.
-- **It contains the home PSK.** Copies are at the build host `~/digipack/digipack.img*` and the file server
-  `~/digipack/`.
+- **It contains the home PSK.** Copies are on the build host and the file server (`CLAUDE.local.md`).
 - `files/digipack.default` has had `RX_LEVEL=43%` since then; that change isn't in an image yet.
 
 ## Flash
@@ -588,12 +590,11 @@ xz -T0 -k digipack.img
 - **Any flasher works:** Raspberry Pi Imager → *Use custom*, balenaEtcher, or `dd`, with
   `digipack.img.xz`.
 - **Don't use Imager's "OS customisation":** cloud-init is disabled.
-- **From the build host:** `sudo ./burn.sh digipack.img /dev/sdX --yes`. Use a USB **2** port for the
-  Alcor reader; see `the infra repo/digipi/CLAUDE.md`. Without `--yes` it only prints
+- **From the build host:** `sudo ./burn.sh digipack.img /dev/sdX --yes`. Use a USB **2** port for
+  the Alcor reader (notes in the infra repo). Without `--yes` it only prints
   what it would do. It refuses the disk holding `/`.
-- **Offline kit on the file server `~/digipack/`:** the image `.xz` and its `.sha256`, plus
-  `balenaEtcher/` v2.1.9 (macOS, Windows and Linux builds, verified). From Windows it's
-  `a Windows share`.
+- **Offline kit on the file server:** the image `.xz` and its `.sha256`, plus `balenaEtcher/`
+  v2.1.9 (macOS, Windows and Linux builds, verified), also shared to Windows.
 
 ## Field history (oldest first)
 
@@ -609,7 +610,7 @@ xz -T0 -k digipack.img
 - **2026-11-16, Dire Wolf crash-looped** on the archive's NEON build. Fixed by
   `build-direwolf-armv6.sh`. Since then Dire Wolf runs, with the banner `gpsd hamlib
   cm108-ptt`.
-- **Avahi discovery works.** the build host resolves "Dire Wolf on digipack" → <home-IP>:8001, and
+- **Avahi discovery works.** the build host resolves "Dire Wolf on digipack" to the card's address, port 8001, and
   aprs.fi on the iPhone listed the TNC.
 - **RX debugging, 2026-11-16 → 17:**
   - The audio started out about 30 dB too low (−78 dBFS). The first cable followed
@@ -624,16 +625,12 @@ xz -T0 -k digipack.img
   - The rear jack was confirmed 3-pole, with no MIC or PTT.
   - The first TX test led to the USB drop and reboots described at the top.
 
-## Related, in `~/src/github.com/the infra repo/`
+## Related, in the infra repo (paths in `CLAUDE.local.md`)
 
-- `digipi/`: the old DigiPi `manpack` card, the origin of `burn.sh`, and the Alcor
-  card-reader notes.
-- `the build host/CLAUDE.md`: the build host. Its rsnapshot problem is filling its disk.
-- `the file server/CLAUDE.md`: the offline flashing kit and its Samba share.
-- `the keys repo/`: the source of the 13 `authorized_keys` baked into the image.
-- `the home iGate/` and `graywolf/`: the home station (K1NOT-10) that hears digipack's test
-  packets. To check that a packet reached APRS-IS, use the `aprs` skill or aprs.fi for
-  `K1NOT`.
-- **The original build plan** is in the vault note `01 - Personal/01.10 - Projects/01.10.50 -
-  Radio/KT8900 Manpack Build Plan.md`. Its §4 cable table is the KT-8900D one, which is
+- the old DigiPi `manpack` card: the origin of `burn.sh`, and the Alcor card-reader notes
+- the build host and file server docs
+- the source of the 13 `authorized_keys` baked into the image
+- the home station (K1NOT-10) that hears digipack's test packets. To check that a packet
+  reached APRS-IS, use the `aprs` skill or aprs.fi for `K1NOT`.
+- **The original build plan** is a vault note. Its §4 cable table is the KT-8900D one, which is
   wrong for this radio.

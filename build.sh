@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # digipack/build.sh -- build the digipack SD image from Raspberry Pi OS Lite.
-# Runs ON THE IMAGING HOST (the build host: arm64 with 32-bit compat, so the armhf chroot runs
+# Runs ON THE IMAGING HOST (an arm64 host with 32-bit compat, so the armhf chroot runs
 # natively) as root:
 #
 #   sudo ./build.sh <raspios-trixie-armhf-lite.img> <authorized_keys> <out.img> \

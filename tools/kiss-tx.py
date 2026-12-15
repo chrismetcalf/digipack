@@ -4,7 +4,7 @@
 THIS KEYS THE TRANSMITTER. Run it on the card only when the user has said go, with the
 radio's TOT set and low power or a dummy load:
 
-    scp tools/kiss-tx.py pi@<home-IP>:/tmp/ && ssh pi@<home-IP> python3 /tmp/kiss-tx.py --src YOURCALL
+    scp tools/kiss-tx.py pi@digipack.local:/tmp/ && ssh pi@digipack.local python3 /tmp/kiss-tx.py --src YOURCALL
 
 Usage: kiss-tx.py [text] --src YOURCALL [--path WIDE2-1] [--host 127.0.0.1] [--port 8001]
 """

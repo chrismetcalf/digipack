@@ -1,3 +1,5 @@
+SPDX-License-Identifier: GPL-2.0-only
+
 digipack: cp210x: do not raise RTS (= PTT) when the port is opened.
 
 Against drivers/usb/serial/cp210x.c from Linux 6.18.50. Applied by build-cp210x.sh.
