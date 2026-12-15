@@ -48,7 +48,7 @@
   .node.lit { border-top-color: var(--amber); background: var(--panel-2); }
   .lcd {
     margin: 1.25rem 0 0; background: #23302a; color: var(--amber); border-radius: 6px;
-    padding: .9rem 1.1rem; min-height: 4.6em; overflow-x: auto; white-space: pre; line-height: 1.55;
+    padding: .9rem 1.1rem; min-height: 4.6em; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55;
   }
   .lcd .dim { color: #8fa596; }
   .replay { margin-top: .75rem; font: 600 .95rem "Archivo", sans-serif; background: none; border: 1.5px solid var(--ink); color: var(--ink); border-radius: 999px; padding: .4rem 1rem; cursor: pointer; }
@@ -114,8 +114,8 @@
       <div class="node"><b>A digipeater</b><span>hears it and repeats it onward</span></div>
     </div>
     <div class="lcd mono" id="lcd" aria-live="polite"><span class="dim">Dire Wolf log</span>
-[0L] N0CALL-7>APRS,WIDE2-1:>On the J-pole
-[0.4] N0CALL-7>APRS,W7XYZ-10*:>On the J-pole</div>
+[0L] N0CALL-7>APRS,WIDE2-1:>Manpack QRV on the summit, monitoring 146.520
+[0.4] N0CALL-7>APRS,W7XYZ-10*:>Manpack QRV on the summit, monitoring 146.520</div>
     <button class="replay" id="replay" type="button">Send it again</button>
   </div>
 </header>
@@ -285,8 +285,8 @@ sudo raspi-config nonint do_overlayfs 0 &amp;&amp; sudo reboot</pre>
     const lcd = document.getElementById('lcd');
     const btn = document.getElementById('replay');
     const head = '<span class="dim">Dire Wolf log</span>\n';
-    const sent = '[0L] N0CALL-7>APRS,WIDE2-1:>On the J-pole';
-    const back = '[0.4] N0CALL-7>APRS,W7XYZ-10*:>On the J-pole';
+    const sent = '[0L] N0CALL-7>APRS,WIDE2-1:>Manpack QRV on the summit, monitoring 146.520';
+    const back = '[0.4] N0CALL-7>APRS,W7XYZ-10*:>Manpack QRV on the summit, monitoring 146.520';
     const still = matchMedia('(prefers-reduced-motion: reduce)');
     let timers = [];
     function run() {
