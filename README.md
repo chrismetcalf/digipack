@@ -1,14 +1,14 @@
 # digipack
 
-**A packet-radio modem (a KISS TNC) for a backpack radio.** A Raspberry Pi Zero W
-and a [DigiRig](https://digirig.net/) turn a QYT KT-8900 mobile radio, carried in a
-pack, into a 1200-baud APRS and Winlink station. Phone apps such as aprs.fi and
-RadioMail connect to it over Wi-Fi.
+**A packet TNC for a radio you carry on your back.** I put a QYT KT-8900 mobile radio
+in a pack, and a Raspberry Pi Zero W plus a [DigiRig](https://digirig.net/) turn it into a
+1200-baud APRS and Winlink station. My phone talks to it over Wi-Fi, so aprs.fi and
+RadioMail just work from the trail.
 
 **Website: https://chrismetcalf.github.io/digipack/**
 
-This repo builds the SD-card image the Pi runs. It also holds the patches, tools
-and debugging notes from getting it to work.
+This repo builds the SD-card image the Pi runs. It also has the patches, tools and
+debugging notes from getting it working, which took a few more weekends than I expected!
 
 ```mermaid
 flowchart LR
@@ -19,13 +19,13 @@ flowchart LR
   radio -.-> ant(("antenna"))
 ```
 
-**Status (December 2026):** it works end to end.
-- APRS beacons and messages from aprs.fi are heard and repeated.
-- A Winlink session over packet connected to the W7MIR-12 gateway.
+**Where it stands (December 2026):** it works end to end.
+- APRS beacons and messages from aprs.fi get heard and repeated.
+- I've connected to Winlink over packet through the W7MIR-12 gateway.
 - Fill-in digipeating (`WIDE1-1`) has run for hours.
 
-The open problem is the DigiRig dropping off USB while the radio transmits. It
-hasn't happened since a USB hub HAT went in, but the cause is still unknown. See
+The one open problem is the DigiRig dropping off USB while the radio transmits. It
+hasn't happened since I added a USB hub HAT, but I still don't know the cause. See
 [Known issues](#known-issues).
 
 ---
@@ -100,9 +100,9 @@ flowchart TB
 
 ### The radio cable
 
-The KT-8900 splits the job across two jacks. Receive comes off the **rear 3.5 mm
-jack** and transmit goes in the **front RJ-45 mic jack**. The DigiRig takes both on
-one TRRS plug, so the cable is a Y:
+The KT-8900 splits things across two jacks. Receive audio comes off the **rear 3.5 mm
+jack**, and transmit goes in the **front RJ-45 mic jack**. The DigiRig takes both on one
+TRRS plug, so the cable ends up as a Y:
 
 ```mermaid
 flowchart LR
@@ -138,28 +138,28 @@ the left). Wire colours are for a T568B patch lead:
 
 | Pin | Function | Wire | To |
 | --- | --- | --- | --- |
-| 1 | Data in | orange-white | — |
-| 2 | RPT CTRL | orange | — |
+| 1 | Data in | orange-white | unused |
+| 2 | RPT CTRL | orange | unused |
 | **3** | **MIC** | green-white | DigiRig ring 1 |
 | **4** | **MIC ground** | blue | DigiRig sleeve |
 | **5** | **PTT** | blue-white | DigiRig ring 2 |
 | **6** | **Ground** | green | DigiRig sleeve |
 | 7 | +8 V out | brown-white | **insulate on its own** |
-| 8 | — | brown | — |
+| 8 | (none) | brown | unused |
 
 **Before trusting it:** with the radio on, pins 7 to 6 should read about +8 V. That
 confirms the order isn't mirrored.
 
-**Things that tripped us up:**
-- **The rear jack is 3-pole on this unit:** tip is speaker audio, ring is a low-impedance
-  line that is neither MIC nor PTT, and sleeve is ground. Miklor's notes call it a
-  programming-only jack, but this radio differs. Programming goes in the **front** 3.5 mm
+**Things that tripped me up:**
+- **The rear jack is 3-pole on my unit:** tip is speaker audio, ring is a low-impedance
+  line that's neither MIC nor PTT, and sleeve is ground. Miklor's notes call it a
+  programming-only jack, but mine is different. Programming goes in the **front** 3.5 mm
   jack.
-- **The DigiRig KT-8900D cable is wrong for the plain KT-8900.** It put audio on the
-  wrong contact, and RX came in about 30 dB low.
-- **The mic input wants tens of millivolts.** The DigiRig's TX level is set to **22 %**.
-- **The volume knob works only near minimum.** A small bump clips the DigiRig's input.
-  There's a paint mark on the knob at the right spot (Dire Wolf audio level about 50). A
+- **The DigiRig KT-8900D cable is wrong for the plain KT-8900.** It put audio on the wrong
+  contact, and RX came in about 30 dB low.
+- **The mic input wants tens of millivolts.** I run the DigiRig's TX level at **22 %**.
+- **The volume knob only works near minimum.** A small bump clips the DigiRig's input, so
+  I put a paint mark on the knob where Dire Wolf reads an audio level of about 50. A
   resistor divider in the RX line would let it sit mid-travel.
 
 ### Power
@@ -180,7 +180,7 @@ flowchart LR
 ### RF hygiene
 
 Transmitting 25 W from a whip a few inches from a Pi is the hard part of this build.
-What's in place, and what's planned:
+Here's what's in place, and what's planned:
 - ferrites on every USB lead, and on the feedline
 - **a common-mode choke at the feedpoint** (several turns of coax through a large ferrite)
 - a counterpoise: the plan is a ~490 mm aluminium MOLLE spine bonded to the coax shield
@@ -401,18 +401,19 @@ station search finds only stations that sent a position.
 
 - **The DigiRig can drop off USB while transmitting** (`usb 1-1: USB disconnect`, "disabled
   by hub (EMI?)"). A drop in the middle of a transmission **leaves PTT stuck on** until the
-  radio's time-out timer cuts it. That happened once, on 2026-12-13.
+  radio's time-out timer cuts it. That happened to me once, on 2026-12-13.
   - Since the USB hub HAT went in: 0 drops in about 85 Winlink connect attempts, 22 test
     frames and 1.5 h of digipeating.
-  - Most of that was on a J-pole, though. The whip inside the pack, the worst case, is
-    barely tested.
-  - Suspects: RF near-field from the whip, a power or ground path through the shared
+  - Most of that was on a J-pole, though. The whip inside the pack is the worst case, and
+    it's barely tested.
+  - My suspects: RF near-field from the whip, a power or ground path through the shared
     battery, and connectors.
-  - **Set the radio's TOT short.** A hardware PTT timer is on the list.
-- **Phones joining the AP away from home hasn't been confirmed** on the current image. An
-  earlier build had trouble with iOS joining. A driver workaround is in, but untested.
-- **Don't overdrive an amplifier.** A Tokyo Hy-Power HL-35V wants 0.5–5 W in. Use the
-  radio's low power, and turn off the amp's preamp, which made RX clip.
+  - **Set your radio's TOT short.** A hardware PTT timer is on my list.
+- **I haven't confirmed phones joining the AP away from home** on the current image. An
+  earlier build had trouble with iOS joining. There's a driver workaround in, but it's
+  untested.
+- **Don't overdrive an amplifier.** A Tokyo Hy-Power HL-35V wants 0.5-5 W in. Use the
+  radio's low power, and turn off the amp's preamp, which made RX clip for me.
 
 ---
 
@@ -441,11 +442,10 @@ CLAUDE.md                   the full engineering log: every test, result and dea
 
 ## How this was built: working with Claude
 
-The project was built by K1NOT working with **Claude** (Anthropic's AI model, through
-Claude Code). K1NOT did everything physical: soldering, building the pack, turning knobs,
-reading the multimeter, holding the radio, deciding what to test, and giving the go for
-every transmission. Claude worked on the software side and in the logs, over SSH to the Pi
-and the home station.
+I built digipack with **Claude** (Anthropic's AI model, through Claude Code). I did
+everything physical: soldering, building the pack, turning knobs, reading the multimeter,
+holding the radio, deciding what to test, and giving the go for every transmission. Claude
+worked on the software side and in the logs, over SSH to the Pi and my home station.
 
 **What Claude did:**
 
@@ -468,23 +468,22 @@ and the home station.
 - **Ran the USB-drop investigation.** Claude designed tests that changed one thing at a time
   (supply, TX lead, power level, driver, hub HAT), read kernel and journal logs across power
   cuts, and diagnosed the stuck-PTT event as a USB drop 0.17 s into a transmission.
-- **Supported the on-air testing.** Claude sent test frames on request and confirmed them on
-  the home iGate's logs. It ran timed digipeating burn-ins that stop themselves on a USB drop,
+- **Supported the on-air testing.** Claude sent test frames when I asked and confirmed them
+  in my home iGate's logs. It ran timed digipeating burn-ins that stop themselves on a USB drop,
   and watched Winlink connect attempts frame by frame, down to the SABM count.
 - **Added the reliability fixes:** Dire Wolf's restart backoff, the Wi-Fi rejoin check, and
   read-only root.
 - **Kept the engineering log** in `CLAUDE.md`, and wrote this README.
 
-**House rules it worked under:**
-- Claude never keys the transmitter without an explicit go for that specific test.
+**The house rules I gave it:**
+- Claude never keys the transmitter without my explicit go for that specific test.
 - It asks before changing anything on the card.
 - It never reads the Wi-Fi password file.
 - It commits only when asked.
 
-**It wasn't flawless.** For example, Claude once suggested a Winlink gateway without
-checking its modes, and it turned out to be VARA-only. Several of its early theories about
-the USB drops were ruled out by later tests. The log records the misses along with the
-fixes.
+**It wasn't flawless.** Claude once suggested a Winlink gateway without checking its
+modes, and it turned out to be VARA-only. Several of its early theories about the USB drops
+got ruled out by later tests. The log has the misses along with the fixes.
 
 ---
 

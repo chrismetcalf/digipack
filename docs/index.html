@@ -104,7 +104,7 @@
 <header class="hero">
   <div class="wrap">
     <h1>digipack</h1>
-    <p class="lede">A packet modem for a radio you carry on your back. A Raspberry Pi Zero W and a DigiRig turn a QYT KT-8900 in a pack into a 1200-baud APRS and Winlink station. Your phone connects to it over Wi-Fi.</p>
+    <p class="lede">A packet TNC for a radio you carry on your back. I put a QYT KT-8900 in a pack, and a Raspberry Pi Zero W plus a DigiRig turn it into a 1200-baud APRS and Winlink station. Your phone talks to it over Wi-Fi, so aprs.fi and RadioMail just work from the trail.</p>
 
     <div class="path" id="path" aria-label="How a packet travels: phone, Pi Zero W, DigiRig, KT-8900, then a digipeater">
       <div class="node"><b>Your phone</b><span>aprs.fi or RadioMail, over Wi-Fi to port 8001</span></div>
@@ -136,8 +136,8 @@
     </div>
     <div class="prose">
       <h2>What it won't do</h2>
-      <p>It never transmits by itself. There are no beacons, and the radio keys only when an app sends a packet or while you've switched digipeating on.</p>
-      <p>It ships with the callsign <code>N0CALL</code>, and digipeating refuses to start until you set yours.</p>
+      <p>It never transmits on its own. There are no beacons, and the radio only keys when an app sends a packet or while you've switched digipeating on.</p>
+      <p>It ships with the callsign <code>N0CALL</code>, and digipeating won't start until you set yours, so nobody goes on the air as me by accident.</p>
     </div>
   </div>
 </section>
@@ -177,16 +177,16 @@ flowchart LR
   <div class="wrap split">
     <div class="prose">
       <h2>The radio cable</h2>
-      <p>The KT-8900 splits the job across two jacks. Receive audio comes off the rear 3.5 mm jack, and transmit goes in the front RJ-45 mic jack. The DigiRig takes both on one TRRS plug, so the cable is a Y.</p>
+      <p>The KT-8900 splits things across two jacks. Receive audio comes off the rear 3.5 mm jack, and transmit goes in the front RJ-45 mic jack. The DigiRig takes both on one TRRS plug, so the cable ends up as a Y.</p>
       <h3>Receive: rear 3.5 mm jack</h3>
       <ul>
         <li>Jack <strong>tip</strong> (speaker audio) to DigiRig <strong>tip</strong> (audio in)</li>
         <li>Jack <strong>sleeve</strong> to DigiRig <strong>sleeve</strong> (ground)</li>
       </ul>
-      <p>The jack is 3-pole on this radio. Plugging in mutes the radio's speaker.</p>
+      <p>The jack is 3-pole on my radio. Plugging in mutes the radio's speaker.</p>
       <h3>Check before you trust it</h3>
       <p>With the radio on, RJ-45 pin 7 to pin 6 should read about +8 V. That proves the pin order isn't mirrored.</p>
-      <p>The mic input wants tens of millivolts, so the DigiRig's TX level starts low (22 %). The volume knob works only near minimum, so mark the spot that gives Dire Wolf an audio level near 50.</p>
+      <p>The mic input wants tens of millivolts, so I run the DigiRig's TX level low (22 %). The volume knob only works near minimum, so I put a paint mark where Dire Wolf reads an audio level near 50.</p>
     </div>
     <div>
       <h3 style="margin-top:0">Transmit: front RJ-45, T568B colours</h3>
@@ -257,8 +257,9 @@ sudo raspi-config nonint do_overlayfs 0 &amp;&amp; sudo reboot</pre>
   <div class="wrap">
     <div class="prose">
       <h2>Built with Claude</h2>
-      <p>K1NOT built digipack with Claude, Anthropic's AI model, working through Claude Code. K1NOT did everything physical, from soldering and building the pack to holding the radio, and gave the go for every transmission.</p>
-      <p>Claude wrote the image build and its checks, tracked down the NEON crash and the startup keying, wrote the kernel patch and the status screen driver, and read the radio's pinout out of a scanned manual. It ran the USB-drop investigation one variable at a time and supported the on-air tests from the logs. It wasn't flawless, and the engineering log records the misses along with the fixes.</p>
+      <p>I built digipack with Claude, Anthropic's AI model, working through Claude Code. I did everything physical, from soldering and building the pack to holding the radio, and I gave the go for every transmission.</p>
+      <p>Claude wrote the image build and its checks, tracked down the NEON crash and the startup keying, wrote the kernel patch and the status screen driver, and read the radio's pinout out of a scanned manual. It ran the USB-drop investigation one variable at a time and backed up the on-air tests from the logs. It wasn't flawless, and the engineering log has the misses along with the fixes.</p>
+      <p>73,<br>Chris, K1NOT</p>
     </div>
   </div>
 </section>
@@ -266,7 +267,7 @@ sudo raspi-config nonint do_overlayfs 0 &amp;&amp; sudo reboot</pre>
 
 <footer>
   <div class="wrap">
-    digipack is an amateur radio project. Transmit only with a licence and on frequencies you're allowed to use. The code is MIT licensed, except the kernel patch, which is GPL-2.0.
+    digipack is an amateur radio project. Please only transmit with a license, on frequencies you're allowed to use. The code is MIT licensed, except the kernel patch, which is GPL-2.0.
   </div>
 </footer>
 
